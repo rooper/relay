@@ -1,0 +1,28 @@
+[Unit]
+Description=Relay hub (Google Messages session for the Relay Mac app)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=relay
+Group=relay
+EnvironmentFile=/etc/relay-hub/env
+ExecStart=/usr/local/bin/relay-hub serve --data /var/lib/relay-hub --tls-listen 0.0.0.0:443
+Restart=always
+RestartSec=3
+# SIGTERM lets the hub close the Google session cleanly.
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/relay-hub
+# Bind :443 without root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

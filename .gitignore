@@ -1,0 +1,22 @@
+# Secrets and private notes (kept on disk, never committed)
+.secrets/
+CLAUDE.local.md
+docs/internal/
+.claude/settings.local.json
+*.env
+*.pem
+*.p12
+
+# Build output
+/hub/bin/
+/mac/.build/
+/mac/build/
+/mac/.swiftpm/
+
+# Hub data (SQLite, media cache)
+/hub/data/
+*.db
+*.db-wal
+*.db-shm
+
+.DS_Store
