@@ -60,6 +60,9 @@ const kvConvListDone = "conv_list_done"
 // missed during an outage are still fetched when newer ones arrive first.
 const kvSyncedThrough = "synced_through"
 
+// kvSettled maps chats to the last_ts a complete fetch couldn't reach.
+const kvSettled = "settled_chats"
+
 // pacer spaces out history requests from every caller.
 type pacer struct {
 	mu   sync.Mutex
@@ -228,7 +231,8 @@ func (m *Manager) syncConversations(ctx context.Context) error {
 	if reason := m.historyPauseReason(); reason != "" {
 		m.log.Info().Str("reason", reason).Msg("Skipping gap fill")
 	} else {
-		failed, fetched, unfilled := 0, 0, 0
+		failed, fetched, empty := 0, 0, 0
+		settled := m.loadSettled(ctx)
 		for _, conv := range all {
 			if conv.GetConversationID() == "" {
 				continue
@@ -240,11 +244,13 @@ func (m *Manager) syncConversations(ctx context.Context) error {
 			if latest == 0 {
 				continue
 			}
-			known, missed := gapStart(conv.GetLastMessageTimestamp(), latest, through, outage)
+			id, last := conv.GetConversationID(), conv.GetLastMessageTimestamp()
+			known, missed := gapStart(last, latest, settled[id], through, outage)
 			if !missed {
 				continue
 			}
-			if err := m.fetchRecent(ctx, conv.GetConversationID(), known); err != nil {
+			got, err := m.fetchRecent(ctx, id, known)
+			if err != nil {
 				failed++
 				if errors.Is(err, libgm.ErrPhoneNotResponding) {
 					return err // syncLoop retries; synced_through hasn't moved
@@ -253,15 +259,21 @@ func (m *Manager) syncConversations(ctx context.Context) error {
 				continue
 			}
 			fetched++
-			if now, err := m.store.LatestMessageTS(ctx, conv.GetConversationID()); err != nil {
+			if got == 0 {
+				empty++
+			}
+			if now, err := m.store.LatestMessageTS(ctx, id); err != nil {
 				return err
-			} else if now < conv.GetLastMessageTimestamp() {
-				unfilled++ // can be a line Relay hides, but not for every chat
+			} else if now < last {
+				settled[id] = last
 			}
 		}
-		m.log.Info().Int("conversations", fetched).Int("failed", failed).Int("unfilled", unfilled).Msg("Filled gaps")
-		if unfilled >= 3 && unfilled == fetched {
-			m.log.Error().Msg("Messages are still missing after a gap fill; the phone's message format may have changed")
+		m.log.Info().Int("conversations", fetched).Int("failed", failed).Int("empty", empty).Msg("Filled gaps")
+		if err := m.saveSettled(ctx, settled); err != nil {
+			return err
+		}
+		if empty >= 5 && empty == fetched {
+			m.log.Error().Msg("The phone returned no messages for any chat with new ones; its message format may have changed")
 		}
 		if failed == 0 {
 			if err := m.store.SetKV(ctx, kvSyncedThrough, []byte(started.UTC().Format(time.RFC3339))); err != nil {
@@ -278,15 +290,41 @@ func (m *Manager) syncConversations(ctx context.Context) error {
 // where to fetch. Its newest message not being stored is proof. After an
 // outage any chat active since the last complete sync may have a hole behind
 // a newer live message, so those are read back to that sync.
-func gapStart(convLast, latestStored int64, through time.Time, outage bool) (known int64, missed bool) {
+//
+// settled is the convLast that a complete fetch couldn't reach (0: none). The
+// phone counts reactions sent as text and deleted messages as a chat's newest
+// but never returns them, so asking again is pointless until convLast moves.
+func gapStart(convLast, latestStored, settled int64, through time.Time, outage bool) (known int64, missed bool) {
 	since := through.Add(-syncSlack).UnixMicro()
 	switch {
+	case convLast == settled:
+		return 0, false
 	case convLast > latestStored:
 		return min(latestStored, since), true
 	case outage && convLast > since:
 		return since, true
 	}
 	return 0, false
+}
+
+func (m *Manager) loadSettled(ctx context.Context) map[string]int64 {
+	out := map[string]int64{}
+	b, err := m.store.GetKV(ctx, kvSettled)
+	if err == nil && len(b) > 0 {
+		err = json.Unmarshal(b, &out)
+	}
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		m.log.Err(err).Msg("Failed to load settled chats")
+	}
+	return out
+}
+
+func (m *Manager) saveSettled(ctx context.Context, settled map[string]int64) error {
+	b, err := json.Marshal(settled)
+	if err != nil {
+		return err
+	}
+	return m.store.SetKV(ctx, kvSettled, b)
 }
 
 func (m *Manager) markOutage() {
@@ -305,22 +343,23 @@ func (m *Manager) takeOutage() bool {
 
 // fetchRecent pages backwards from the newest message until it reaches
 // messages at or before knownTS.
-func (m *Manager) fetchRecent(ctx context.Context, convID string, knownTS int64) error {
+func (m *Manager) fetchRecent(ctx context.Context, convID string, knownTS int64) (got int, err error) {
 	var cursor *gmproto.Cursor
 	for page := 0; page < gapFillMaxPages; page++ {
 		c := m.cli()
 		if c == nil {
-			return ErrNotConnected
+			return got, ErrNotConnected
 		}
 		if err := m.history.wait(ctx, gapFillDelay); err != nil {
-			return err
+			return got, err
 		}
 		rctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		resp, err := c.FetchMessages(rctx, convID, historyPageSize, cursor)
 		cancel()
 		if err != nil {
-			return err
+			return got, err
 		}
+		got += len(resp.GetMessages())
 		oldest := int64(-1)
 		for _, msg := range resp.GetMessages() {
 			m.storeMessage(ctx, msg)
@@ -329,11 +368,11 @@ func (m *Manager) fetchRecent(ctx context.Context, convID string, knownTS int64)
 			}
 		}
 		if len(resp.GetMessages()) < historyPageSize || resp.GetCursor() == nil || oldest <= knownTS {
-			return nil
+			return got, nil
 		}
 		cursor = resp.GetCursor()
 	}
-	return nil
+	return got, nil
 }
 
 // ---- history backfill -----------------------------------------------------
