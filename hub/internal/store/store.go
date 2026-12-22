@@ -60,6 +60,19 @@ CREATE TABLE IF NOT EXISTS conv_local (
 	pinned        INTEGER,            -- NULL: follow the phone
 	muted         INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS incidents (
+	fingerprint   TEXT PRIMARY KEY,
+	source        TEXT NOT NULL,               -- hub or app
+	kind          TEXT NOT NULL,
+	detail        TEXT NOT NULL,               -- redacted
+	version       TEXT NOT NULL,               -- build that last hit it
+	count         INTEGER NOT NULL DEFAULT 0,
+	first_at      INTEGER NOT NULL,            -- unix s
+	last_at       INTEGER NOT NULL,
+	sent_at       INTEGER NOT NULL DEFAULT 0,  -- handed to the fixer
+	sent_version  TEXT NOT NULL DEFAULT '',
+	sent_count    INTEGER NOT NULL DEFAULT 0
+);
 `
 
 func Open(dataDir string) (*Store, error) {
@@ -73,7 +86,40 @@ func Open(dataDir string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("create schema: %w", err)
 	}
-	return &Store{db: db}, nil
+	s := &Store{db: db}
+	if err := s.dropEmptyIDs(context.Background()); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("clean up rows without an ID: %w", err)
+	}
+	return s, nil
+}
+
+// ErrNoID rejects rows without an ID: they'd all overwrite each other.
+var ErrNoID = errors.New("row has no ID")
+
+// dropEmptyIDs tombstones the "" rows stored while Google's new message
+// format wasn't understood (Nov 2026), so clients drop them too.
+func (s *Store) dropEmptyIDs(ctx context.Context) error {
+	if err := s.write(ctx, func(tx *sql.Tx, next func() (int64, error)) error {
+		err := rewriteConversation(ctx, tx, next, "", func(c *Conversation) error {
+			c.Deleted, c.Status = true, "deleted"
+			return nil
+		})
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE conversations SET backfill_done = 1 WHERE id = ''`)
+		return err
+	}); err != nil {
+		return err
+	}
+	if err := s.TombstoneMessage(ctx, ""); err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -199,6 +245,9 @@ func applyLocal(c *Conversation, l ConvLocal) {
 // UpsertConversation stores c as reported by the phone (c.Unread and
 // c.Pinned are the phone's values) merged with Relay's own state.
 func (s *Store) UpsertConversation(ctx context.Context, c *Conversation, raw []byte) error {
+	if c.ID == "" {
+		return ErrNoID
+	}
 	return s.write(ctx, func(tx *sql.Tx, next func() (int64, error)) error {
 		c.PhoneUnread, c.PhonePinned = c.Unread, c.Pinned
 		local, err := loadLocal(ctx, tx, c.ID)
@@ -430,6 +479,9 @@ func (s *Store) SetBackfill(ctx context.Context, id, cursor string, done bool) e
 // matches a pending "tmp:" row, that row is marked deleted in the same
 // transaction so clients swap the placeholder for the real message at once.
 func (s *Store) UpsertMessage(ctx context.Context, m *Message, raw []byte) (inserted bool, err error) {
+	if m.ID == "" || m.ConversationID == "" {
+		return false, ErrNoID
+	}
 	err = s.write(ctx, func(tx *sql.Tx, next func() (int64, error)) error {
 		var ins bool
 		ins, err := upsertMessageTx(ctx, tx, next, m, raw)

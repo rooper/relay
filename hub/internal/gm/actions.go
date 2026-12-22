@@ -132,7 +132,7 @@ func (m *Manager) doSend(c *libgm.Client, conv *store.Conversation, gc *gmproto.
 		TmpID:      pending.TmpID,
 	}
 	if media != nil {
-		mc, err := c.UploadMedia(media.Data, media.Name, media.Mime)
+		mc, err := c.UploadMedia(ctx, media.Data, media.Name, media.Mime)
 		if err != nil {
 			fail("Uploading the attachment failed: " + err.Error())
 			return
@@ -337,7 +337,7 @@ func (m *Manager) Typing(ctx context.Context, convID string) error {
 	if err != nil {
 		return err
 	}
-	return c.SetTyping(ctx, convID, m.simPayload(gc))
+	return c.SetTyping(ctx, convID, true, m.simPayload(gc))
 }
 
 func (m *Manager) React(ctx context.Context, msgID, emoji, action string) error {
@@ -511,13 +511,13 @@ func (m *Manager) Media(ctx context.Context, msgID string, index int, thumb bool
 	// and the tiny inline preview only when there is nothing else.
 	switch {
 	case thumb && mc.GetThumbnailMediaID() != "":
-		data, err = m.download(mc.GetThumbnailMediaID(), mc.GetThumbnailDecryptionKey())
+		data, err = m.download(ctx, mc.GetThumbnailMediaID(), mc.GetThumbnailDecryptionKey())
 	case thumb && len(mc.GetMediaData()) > 0:
 		data = mc.GetMediaData()
 	case thumb:
 		return nil, "", ErrNoMedia
 	case mc.GetMediaID() != "":
-		data, err = m.download(mc.GetMediaID(), mc.GetDecryptionKey())
+		data, err = m.download(ctx, mc.GetMediaID(), mc.GetDecryptionKey())
 	case mc.GetThumbnailMediaID() != "" || len(mc.GetMediaData()) > 0:
 		// Don't pass a preview off as the full file; clients show the thumbnail.
 		return nil, "", ErrPreviewOnly
@@ -534,12 +534,12 @@ func (m *Manager) Media(ctx context.Context, msgID string, index int, thumb bool
 	return data, mime, nil
 }
 
-func (m *Manager) download(mediaID string, key []byte) ([]byte, error) {
+func (m *Manager) download(ctx context.Context, mediaID string, key []byte) ([]byte, error) {
 	c := m.cli()
 	if c == nil {
 		return nil, ErrNotConnected
 	}
-	r, err := c.DownloadMedia(mediaID, key)
+	r, err := c.DownloadMedia(ctx, mediaID, key)
 	if err != nil {
 		return nil, fmt.Errorf("download from Google: %w", err)
 	}

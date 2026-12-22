@@ -53,6 +53,7 @@ type Status struct {
 	PhoneBatteryLow       bool           `json:"phone_battery_low"`
 	Backfill              BackfillStatus `json:"backfill"`
 	Seq                   int64          `json:"seq"`
+	Version               string         `json:"version"` // hub build
 }
 
 type TypingEvent struct {
@@ -84,8 +85,10 @@ type Manager struct {
 	retryWait  time.Duration
 	lastBFEmit time.Time
 
-	history          pacer     // spaces out every history request to Google
-	throttled        bool      // Google sent PUSH_THROTTLE_STARTED and no END yet
+	history          pacer // spaces out every history request to Google
+	throttled        bool  // Google sent PUSH_THROTTLE_STARTED and no END yet
+	throttledAt      time.Time
+	outage           bool      // events may have been missed since the last complete sync
 	throttleResumeAt time.Time // after PUSH_THROTTLE_ENDED, wait until this
 	avatarQ          chan avatarReq
 	lastTyping       map[string]time.Time
@@ -112,6 +115,7 @@ func New(ctx context.Context, st *store.Store, dataDir string, log zerolog.Logge
 		avatarQ:     make(chan avatarReq, 256),
 		lastTyping:  map[string]time.Time{},
 		sendStarted: map[string]time.Time{},
+		outage:      true, // whatever arrived while the hub was down
 		status:      Status{State: "connecting", PhoneResponding: true, BrowserActive: true},
 	}
 }
@@ -553,11 +557,13 @@ func (m *Manager) processEvent(ctx context.Context, rawEvt any) {
 			s.Error = "Connection to Google interrupted, retrying: " + evt.Error.Error()
 		})
 	case *events.ListenRecovered:
+		m.markOutage()
 		m.setStatus(func(s *Status) { s.State = "connected"; s.Error = "" })
 		m.kickSync()
 	case *events.PhoneNotResponding:
 		m.setStatus(func(s *Status) { s.PhoneResponding = false })
 	case *events.PhoneRespondingAgain:
+		m.markOutage()
 		m.setStatus(func(s *Status) { s.PhoneResponding = true })
 		m.kickSync()
 	case *events.PingFailed:
@@ -632,7 +638,11 @@ func (m *Manager) handleAlert(evt *gmproto.UserAlertEvent) {
 		gmproto.AlertType_PUSH_THROTTLING_IN_DARK_LAUNCH, gmproto.AlertType_PUSH_THROTTLE_STARTED_IN_DARK_LAUNCH:
 		m.log.Warn().Str("alert", evt.GetAlertType().String()).Msg("Google is throttling; pausing history loading")
 		m.mu.Lock()
+		if !m.throttled {
+			m.throttledAt = time.Now()
+		}
 		m.throttled = true
+		m.outage = true
 		m.mu.Unlock()
 	case gmproto.AlertType_PUSH_THROTTLE_ENDED, gmproto.AlertType_PUSH_THROTTLE_ENDED_IN_DARK_LAUNCH:
 		m.log.Info().Str("alert", evt.GetAlertType().String()).Dur("cooldown", throttleCooldown).Msg("Google throttling ended")
@@ -640,6 +650,8 @@ func (m *Manager) handleAlert(evt *gmproto.UserAlertEvent) {
 		m.throttled = false
 		m.throttleResumeAt = time.Now().Add(throttleCooldown)
 		m.mu.Unlock()
+		// Fetch what the throttle held back once the cooldown is over.
+		time.AfterFunc(throttleCooldown+time.Second, m.kickSync)
 	}
 }
 
@@ -669,6 +681,10 @@ func (m *Manager) selfIDSet() map[string]bool {
 }
 
 func (m *Manager) storeConversation(ctx context.Context, c *gmproto.Conversation) {
+	if c.GetConversationID() == "" {
+		m.log.Error().Msg("Google sent a conversation without an ID; libgm probably needs an update")
+		return
+	}
 	conv := ConvertConversation(c)
 	raw, err := proto.Marshal(c)
 	if err != nil {
@@ -697,6 +713,10 @@ func (m *Manager) contextFor(ctx context.Context, convID string) (ConvContext, b
 // storeMessage converts and stores one message. Returns false if it was
 // skipped (noise) or failed.
 func (m *Manager) storeMessage(ctx context.Context, msg *gmproto.Message) bool {
+	if msg.GetMessageID() == "" || msg.GetConversationID() == "" {
+		m.log.Error().Msg("Google sent a message without an ID; libgm probably needs an update")
+		return false
+	}
 	cc, known := m.contextFor(ctx, msg.GetConversationID())
 	if !known {
 		go m.fetchConversation(msg.GetConversationID())

@@ -93,7 +93,7 @@ case $arch in amd64|arm64) ;; *) die "RELAY_ARCH must be amd64 or arm64" ;; esac
 bin=bin/relay-hub-linux-$arch
 
 echo "==> building linux/$arch"
-(cd hub && run env GOTOOLCHAIN=auto CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "$bin" ./cmd/relay-hub)
+(cd hub && run env GOTOOLCHAIN=auto CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w -X main.version=$(git rev-parse --short=12 HEAD:hub)" -o "$bin" ./cmd/relay-hub)
 
 if [ "$setup" = 1 ]; then
   if [ ! -s .secrets/hub-token ]; then

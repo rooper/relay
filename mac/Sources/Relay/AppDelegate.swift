@@ -42,7 +42,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         await app.attachWindow(window, autosave: true)
-        HangWatchdog.controller = app
         HangWatchdog.start()
         env.contacts.start()
         app.showMainWindow()

@@ -64,7 +64,6 @@ final class AppController: NSObject {
     var lastTypingPing: [String: Date] = [:]
     private var lastSeenState: String?
     private var appliedContactsIndex: GoogleContactsIndex?
-    private(set) var lastHang: HangNote?
     /// The Dock badge text (applied to the Dock tile outside lab runs).
     private(set) var badgeLabel: String?
     var launchedAt = Date()
@@ -424,26 +423,8 @@ final class AppController: NSObject {
 
     // MARK: Banner (app-owned entries)
 
-    func noteHang(seconds: Double, file: String) {
-        lastHang = HangNote(seconds: seconds, file: file, at: Date())
-        updateAppBanner()
-    }
-
     private func updateAppBanner() {
         var items: [ListBannerItem] = []
-        if let hang = lastHang {
-            let dir = HangWatchdog.logDir
-            items.append(ListBannerItem(
-                id: "hang", kind: .warning, title: "Relay froze for \(Int(hang.seconds.rounded())) seconds",
-                detail: hang.file.isEmpty ? "Logged in \(dir.path)/hangs.log"
-                    : "What it was doing is saved in \(dir.path)/\(hang.file). Please send that file.",
-                actionTitle: "Show File", action: { [weak self] in
-                    let url = hang.file.isEmpty ? dir.appendingPathComponent("hangs.log") : dir.appendingPathComponent(hang.file)
-                    self?.reveal(url)
-                    self?.lastHang = nil
-                    self?.updateAppBanner()
-                }))
-        }
         if let err = storeError {
             items.append(ListBannerItem(id: "store", kind: .error, title: "Local database unavailable", detail: err))
         }
@@ -506,8 +487,3 @@ final class AppController: NSObject {
     }
 }
 
-struct HangNote: Equatable {
-    var seconds: Double
-    var file: String
-    var at: Date
-}

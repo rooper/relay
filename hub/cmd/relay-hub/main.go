@@ -29,8 +29,12 @@ import (
 
 	"relay/hub/internal/api"
 	"relay/hub/internal/gm"
+	"relay/hub/internal/incident"
 	"relay/hub/internal/store"
 )
+
+// version is the hub's source revision, set by scripts/release.sh.
+var version = "dev"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -43,6 +47,8 @@ func main() {
 		seed(os.Args[2:])
 	case "fingerprint":
 		fingerprint(os.Args[2:])
+	case "version":
+		fmt.Println(version)
 	case "inspect":
 		inspect(os.Args[2:])
 	default:
@@ -55,12 +61,13 @@ func usage() {
 	os.Exit(2)
 }
 
-func newLogger(debug bool) zerolog.Logger {
+func newLogger(debug bool, also ...io.Writer) zerolog.Logger {
 	level := zerolog.InfoLevel
 	if debug {
 		level = zerolog.DebugLevel
 	}
-	return zerolog.New(zerolog.ConsoleWriter{Out: os.Stdout, TimeFormat: time.DateTime, NoColor: true}).
+	out := append([]io.Writer{zerolog.ConsoleWriter{Out: os.Stdout, TimeFormat: time.DateTime, NoColor: true}}, also...)
+	return zerolog.New(zerolog.MultiLevelWriter(out...)).
 		Level(level).With().Timestamp().Logger()
 }
 
@@ -120,12 +127,17 @@ func serve(args []string) {
 		log.Fatal().Err(err).Msg("Can't open database")
 	}
 	defer st.Close()
+	plain := log // for the reporter itself: its lines never become incidents
+	reporter := incident.New(st, version, os.Getenv("RELAY_FIXER_REPO"), os.Getenv("RELAY_FIXER_TOKEN"))
+	reporter.Log = plain
+	log = newLogger(*debug, reporter)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	mgr := gm.New(ctx, st, *dataDir, log)
-	srv := &api.Server{Store: st, GM: mgr, Token: tok, Log: log}
+	srv := &api.Server{Store: st, GM: mgr, Token: tok, Log: log, Version: version, Incidents: reporter}
 	mgr.OnStatus = func(s gm.Status) {
+		s.Version = version
 		if seq, err := st.CurrentSeq(context.Background()); err == nil {
 			s.Seq = seq
 		}
@@ -138,6 +150,7 @@ func serve(args []string) {
 		go mgr.RunDisabled(ctx)
 	} else {
 		go mgr.Run(ctx)
+		go reporter.Run(ctx)
 	}
 
 	newServer := func(h http.Handler) *http.Server {
@@ -157,7 +170,7 @@ func serve(args []string) {
 	}
 	errc := make(chan error, 2)
 
-	log.Info().Bool("no_google", *noGoogle).Msg("Relay hub starting")
+	log.Info().Bool("no_google", *noGoogle).Str("version", version).Msg("Relay hub starting")
 	if *listen != "" {
 		ln, err := net.Listen("tcp", *listen)
 		if err != nil {

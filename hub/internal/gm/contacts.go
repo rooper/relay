@@ -85,7 +85,7 @@ func (m *Manager) Contacts(ctx context.Context) (ContactList, error) {
 	}
 	rctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	resp, err := c.ListContacts(rctx)
+	resp, err := c.ListContacts(rctx, "")
 	if err != nil {
 		if cl.FetchedAt == 0 {
 			return cl, err

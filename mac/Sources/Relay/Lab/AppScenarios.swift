@@ -524,12 +524,6 @@ struct AppActions: LabScenario {
         await lab.pump(0.1)
         lab.expect((s.app.drafts.draft(for: "c1") ?? "").isEmpty, "a cleared draft stayed")
 
-        // HangWatchdog's note becomes a sidebar banner with Show File.
-        lab.step("hang-banner")
-        s.app.noteHang(seconds: 3.2, file: "hang-lab.txt")
-        await AppLabSession.until(lab, 2, "the hang banner") {
-            s.sidebar?.debugState.bannerTitles.contains("Relay froze for 3 seconds") == true
-        }
         await lab.waitForIdle(timeout: 8, "after the actions")
     }
 

@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
+	"go.mau.fi/mautrix-gmessages/pkg/libgm"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
 
 	"relay/hub/internal/store"
@@ -29,6 +31,16 @@ const (
 	throttleCooldown   = 15 * time.Minute
 	googlePingInterval = 20 * time.Minute
 	typingGap          = 5 * time.Second
+	// Google doesn't always send the "ended" alert (one was missing for a
+	// month), so a throttle counts for at most this long.
+	throttleMax = 2 * time.Hour
+	// A failed sync is retried after this, doubling up to syncRetryMax.
+	syncRetryMin = 5 * time.Minute
+	syncRetryMax = time.Hour
+	// How far back the first gap fill looks when no complete sync is on record.
+	firstSyncWindow = 30 * 24 * time.Hour
+	// Clock slack between Google's timestamps and the hub's.
+	syncSlack = 10 * time.Minute
 )
 
 // Re-checking messages the phone was still downloading (see downloadLoop).
@@ -42,6 +54,11 @@ const (
 
 // Set once a full conversation listing has finished.
 const kvConvListDone = "conv_list_done"
+
+// Everything up to this time (RFC 3339) is known to be stored: a sync that
+// filled every gap started then. Live messages can't move it, so messages
+// missed during an outage are still fetched when newer ones arrive first.
+const kvSyncedThrough = "synced_through"
 
 // pacer spaces out history requests from every caller.
 type pacer struct {
@@ -67,11 +84,15 @@ func (p *pacer) wait(ctx context.Context, gap time.Duration) error {
 // recovery, phone back, stall), never more often than minSyncSpacing.
 func (m *Manager) syncLoop(ctx context.Context) {
 	var last time.Time
+	retry := time.NewTimer(time.Hour)
+	retry.Stop()
+	retryWait := syncRetryMin
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-m.syncKick:
+		case <-retry.C:
 		}
 		if !m.connected() {
 			continue
@@ -94,8 +115,17 @@ func (m *Manager) syncLoop(ctx context.Context) {
 		}
 		last = time.Now()
 		if err := m.syncConversations(ctx); err != nil {
-			m.log.Err(err).Msg("Conversation sync failed")
-			m.setStatus(func(s *Status) { s.Error = "Couldn't sync conversations: " + err.Error() })
+			// The phone being away is a state (phone_responding), not an error.
+			if errors.Is(err, libgm.ErrPhoneNotResponding) {
+				m.log.Warn().Err(err).Msg("Conversation sync waiting for the phone")
+			} else {
+				m.log.Err(err).Msg("Conversation sync failed")
+			}
+			retry.Reset(retryWait)
+			retryWait = min(retryWait*2, syncRetryMax)
+		} else {
+			retry.Stop()
+			retryWait = syncRetryMin
 		}
 	}
 }
@@ -121,10 +151,22 @@ func (m *Manager) syncConversations(ctx context.Context) error {
 	} else if err != nil {
 		return err
 	}
-	pages := 1
-	if full {
-		pages = listMaxPages
+	started := time.Now()
+	through := started.Add(-firstSyncWindow)
+	if raw, err := m.store.GetKV(ctx, kvSyncedThrough); err == nil {
+		if through, err = time.Parse(time.RFC3339, string(raw)); err != nil {
+			return fmt.Errorf("bad %s: %w", kvSyncedThrough, err)
+		}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return err
 	}
+	outage := m.takeOutage()
+	filled := false
+	defer func() {
+		if outage && !filled {
+			m.markOutage()
+		}
+	}()
 	var all []*gmproto.Conversation
 	for _, folder := range []gmproto.ListConversationsRequest_Folder{
 		gmproto.ListConversationsRequest_INBOX,
@@ -132,7 +174,7 @@ func (m *Manager) syncConversations(ctx context.Context) error {
 	} {
 		seen := map[string]bool{}
 		var cursor *gmproto.Cursor
-		for page := 0; page < pages; page++ {
+		for page := 0; page < listMaxPages; page++ {
 			if page > 0 {
 				select {
 				case <-ctx.Done():
@@ -150,17 +192,24 @@ func (m *Manager) syncConversations(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			newOnes := 0
+			newOnes, active := 0, false
 			for _, conv := range resp.GetConversations() {
 				if seen[conv.GetConversationID()] {
 					continue
 				}
 				seen[conv.GetConversationID()] = true
 				newOnes++
+				if conv.GetLastMessageTimestamp() > through.UnixMicro() {
+					active = true
+				}
 				m.storeConversation(ctx, conv)
 				all = append(all, conv)
 			}
 			if len(resp.GetConversations()) < listPageSize || resp.GetCursor() == nil || newOnes == 0 {
+				break
+			}
+			// Pages are newest first: past the last complete sync there is nothing new.
+			if !full && !active {
 				break
 			}
 			cursor = resp.GetCursor()
@@ -179,20 +228,79 @@ func (m *Manager) syncConversations(ctx context.Context) error {
 	if reason := m.historyPauseReason(); reason != "" {
 		m.log.Info().Str("reason", reason).Msg("Skipping gap fill")
 	} else {
+		failed, fetched, unfilled := 0, 0, 0
 		for _, conv := range all {
+			if conv.GetConversationID() == "" {
+				continue
+			}
 			latest, err := m.store.LatestMessageTS(ctx, conv.GetConversationID())
 			if err != nil {
 				return err
 			}
-			if latest > 0 && conv.GetLastMessageTimestamp() > latest {
-				if err := m.fetchRecent(ctx, conv.GetConversationID(), latest); err != nil {
-					m.log.Err(err).Str("conversation_id", conv.GetConversationID()).Msg("Gap fill failed")
-				}
+			if latest == 0 {
+				continue
 			}
+			known, missed := gapStart(conv.GetLastMessageTimestamp(), latest, through, outage)
+			if !missed {
+				continue
+			}
+			if err := m.fetchRecent(ctx, conv.GetConversationID(), known); err != nil {
+				failed++
+				if errors.Is(err, libgm.ErrPhoneNotResponding) {
+					return err // syncLoop retries; synced_through hasn't moved
+				}
+				m.log.Err(err).Str("conversation_id", conv.GetConversationID()).Msg("Gap fill failed")
+				continue
+			}
+			fetched++
+			if now, err := m.store.LatestMessageTS(ctx, conv.GetConversationID()); err != nil {
+				return err
+			} else if now < conv.GetLastMessageTimestamp() {
+				unfilled++ // can be a line Relay hides, but not for every chat
+			}
+		}
+		m.log.Info().Int("conversations", fetched).Int("failed", failed).Int("unfilled", unfilled).Msg("Filled gaps")
+		if unfilled >= 3 && unfilled == fetched {
+			m.log.Error().Msg("Messages are still missing after a gap fill; the phone's message format may have changed")
+		}
+		if failed == 0 {
+			if err := m.store.SetKV(ctx, kvSyncedThrough, []byte(started.UTC().Format(time.RFC3339))); err != nil {
+				return err
+			}
+			filled = true
 		}
 	}
 	m.expireStalePending(ctx)
 	return nil
+}
+
+// gapStart decides whether a conversation may be missing messages and from
+// where to fetch. Its newest message not being stored is proof. After an
+// outage any chat active since the last complete sync may have a hole behind
+// a newer live message, so those are read back to that sync.
+func gapStart(convLast, latestStored int64, through time.Time, outage bool) (known int64, missed bool) {
+	since := through.Add(-syncSlack).UnixMicro()
+	switch {
+	case convLast > latestStored:
+		return min(latestStored, since), true
+	case outage && convLast > since:
+		return since, true
+	}
+	return 0, false
+}
+
+func (m *Manager) markOutage() {
+	m.mu.Lock()
+	m.outage = true
+	m.mu.Unlock()
+}
+
+func (m *Manager) takeOutage() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	o := m.outage
+	m.outage = false
+	return o
 }
 
 // fetchRecent pages backwards from the newest message until it reaches
@@ -239,6 +347,10 @@ type cursorJSON struct {
 func (m *Manager) historyPauseReason() string {
 	st := m.Status()
 	m.mu.Lock()
+	if m.throttled && time.Since(m.throttledAt) > throttleMax {
+		m.log.Warn().Time("since", m.throttledAt).Msg("Google never said its throttling ended; resuming")
+		m.throttled = false
+	}
 	throttled := m.throttled || time.Now().Before(m.throttleResumeAt)
 	m.mu.Unlock()
 	switch {

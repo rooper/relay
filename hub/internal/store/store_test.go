@@ -340,3 +340,39 @@ func TestPendingDownloadConversations(t *testing.T) {
 		t.Fatalf("got %v after download, want none", got)
 	}
 }
+
+func TestEmptyIDRowsAreTombstonedOnOpen(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO conversations (id, seq, json) VALUES ('', 1, '{"id":"","seq":1,"name":"x"}');
+		INSERT INTO messages (id, seq, conversation_id, ts, json) VALUES ('', 2, '', 1, '{"id":"","seq":2}')`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	for range 2 { // the second open must not write again
+		if s, err = Open(dir); err != nil {
+			t.Fatal(err)
+		}
+		c, _, err := s.GetConversation(ctx, "")
+		if err != nil || !c.Deleted {
+			t.Fatalf("conversation: %+v %v", c, err)
+		}
+		m, _, err := s.GetMessage(ctx, "")
+		if err != nil || !m.Deleted {
+			t.Fatalf("message: %+v %v", m, err)
+		}
+		if seq, _ := s.CurrentSeq(ctx); seq != 4 {
+			t.Fatalf("seq %d, want 4", seq)
+		}
+		s.Close()
+	}
+	s, _ = Open(dir)
+	defer s.Close()
+	if _, err := s.UpsertMessage(ctx, msg("", "c", 1, "x"), nil); !errors.Is(err, ErrNoID) {
+		t.Fatalf("stored a message without an ID: %v", err)
+	}
+}

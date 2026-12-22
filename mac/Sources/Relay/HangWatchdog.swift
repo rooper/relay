@@ -18,9 +18,6 @@ enum HangWatchdog {
             .appendingPathComponent("Library/Logs/Relay", isDirectory: true)
     }
 
-    /// Gets the "Relay froze" note for the sidebar banner.
-    @MainActor static weak var controller: AppController?
-
     static func start() {
         let t = Thread { loop() }
         t.name = "relay.hang-watchdog"
@@ -90,7 +87,6 @@ enum HangWatchdog {
             f.formatOptions.insert(.withFractionalSeconds)
             let line = "\(f.string(from: asked)) main thread unresponsive for \(String(format: "%.1f", seconds)) s\(samplePath.isEmpty ? "" : " — \(samplePath)")\n"
             append(line, to: logDir.appendingPathComponent("hangs.log"))
-            DispatchQueue.main.async { MainActor.assumeIsolated { controller?.noteHang(seconds: seconds, file: samplePath) } }
         }
     }
 

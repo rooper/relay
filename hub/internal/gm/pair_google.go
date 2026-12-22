@@ -83,7 +83,7 @@ func (m *Manager) StartGooglePairing(ctx context.Context, cookies map[string]str
 		return fail(errors.New("Google didn't accept this sign-in (no account came back). Sign in with Google again"))
 	}
 	m.log.Info().Msg("Google sign-in accepted, asking the phone to confirm")
-	emoji, sess, err := c.StartGaiaPairing(rctx, bgCtx)
+	emoji, sess, err := c.StartGaiaPairing(rctx, bgCtx, nil)
 	if err != nil {
 		var reqErr events.RequestError
 		switch {

@@ -18,17 +18,20 @@ import (
 	"github.com/rs/zerolog"
 
 	"relay/hub/internal/gm"
+	"relay/hub/internal/incident"
 	"relay/hub/internal/store"
 )
 
 type Server struct {
-	Store    *store.Store
-	GM       *gm.Manager
-	Token    string
-	Log      zerolog.Logger
-	mu       sync.Mutex
-	subs     map[chan sseEvent]struct{}
-	throttle *authThrottle
+	Store     *store.Store
+	GM        *gm.Manager
+	Token     string
+	Log       zerolog.Logger
+	Version   string
+	Incidents *incident.Reporter
+	mu        sync.Mutex
+	subs      map[chan sseEvent]struct{}
+	throttle  *authThrottle
 }
 
 type sseEvent struct {
@@ -78,6 +81,8 @@ func (s *Server) Handler(public bool) http.Handler {
 	mux.HandleFunc("POST /v1/unpair", s.handleUnpair)
 	mux.HandleFunc("POST /v1/reclaim", s.handleReclaim)
 	mux.HandleFunc("POST /v1/resync", s.handleResync)
+	mux.HandleFunc("GET /v1/incidents", s.handleIncidents)
+	mux.HandleFunc("POST /v1/incidents", s.handleReport)
 	return s.guard(mux, public)
 }
 
@@ -143,6 +148,7 @@ func decode(r *http.Request, v any) error {
 
 func (s *Server) currentStatus(ctx context.Context) gm.Status {
 	st := s.GM.Status()
+	st.Version = s.Version
 	seq, err := s.Store.CurrentSeq(ctx)
 	if err == nil {
 		st.Seq = seq
@@ -220,6 +226,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 
 	st := s.currentStatus(r.Context())
+	sent := st.Seq // highest seq this client has been told about
 	hello, _ := json.Marshal(map[string]any{"seq": st.Seq, "status": st})
 	fmt.Fprintf(w, "event: hello\ndata: %s\n\n", hello)
 	flusher.Flush()
@@ -231,17 +238,61 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-ping.C:
-			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
+			// A seq event can be dropped (slow client): repeat it until it's current.
+			beat := ": ping\n\n"
+			if seq, err := s.Store.CurrentSeq(r.Context()); err == nil && seq > sent {
+				beat = fmt.Sprintf("event: seq\ndata: {\"seq\":%d}\n\n", seq)
+				sent = seq
+			}
+			if _, err := io.WriteString(w, beat); err != nil {
 				return
 			}
 			flusher.Flush()
 		case ev := <-ch:
+			if ev.name == "seq" {
+				var v struct{ Seq int64 }
+				if json.Unmarshal(ev.data, &v) == nil && v.Seq > sent {
+					sent = v.Seq
+				}
+			}
 			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.name, ev.data); err != nil {
 				return
 			}
 			flusher.Flush()
 		}
 	}
+}
+
+// ---- incidents -------------------------------------------------------------
+
+func (s *Server) handleIncidents(w http.ResponseWriter, r *http.Request) {
+	list, err := s.Store.Incidents(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"incidents": list})
+}
+
+func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Kind    string `json:"kind"`
+		Detail  string `json:"detail"`
+		Version string `json:"version"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if body.Kind == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("kind is required"))
+		return
+	}
+	if err := s.Incidents.Report(r.Context(), "app", body.Kind, body.Detail, body.Version); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	ok(w)
 }
 
 // ---- media ----------------------------------------------------------------
