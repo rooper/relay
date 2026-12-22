@@ -133,7 +133,11 @@ public final class GoogleContactsService {
         let store = tokenStore
         let session = self.session
         Task { [weak self] in
-            let loaded = await Task.detached { Result { try store.load() } }.value
+            // macOS may hold this call until someone answers a Keychain prompt.
+            // A thread of its own, so nothing else waits for that.
+            let loaded: Result<GoogleTokens?, Error> = await withCheckedContinuation { c in
+                Thread.detachNewThread { c.resume(returning: Result { try store.load() }) }
+            }
             guard let self, self.session == session else { return }
             switch loaded {
             case .success(nil):

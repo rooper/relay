@@ -7,6 +7,8 @@ public enum SupportFiles {
     public static var dir: URL {
         URL(fileURLWithPath: LocalStore.defaultPath()).deletingLastPathComponent()
     }
+    /// nil in development builds and tests: they must never find the real hub.
+    public static var installedDir: URL? { DevEnv.isDevBuild ? nil : dir }
     public static let config = "config.json"
     public static let googleOAuth = "google-oauth.json"
 

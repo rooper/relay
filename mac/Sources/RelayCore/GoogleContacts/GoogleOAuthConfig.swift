@@ -23,7 +23,7 @@ public struct GoogleOAuthConfig: Equatable, Sendable {
     /// the UI shows as is.
     public static func load(bundle: Bundle = .main,
                             environment: [String: String] = ProcessInfo.processInfo.environment,
-                            supportDir: URL? = DevEnv.isDevBuild ? nil : SupportFiles.dir) -> Result<GoogleOAuthConfig, GoogleContactsError> {
+                            supportDir: URL? = SupportFiles.installedDir) -> Result<GoogleOAuthConfig, GoogleContactsError> {
         if let raw = environment[environmentVariable]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
             let path = (raw as NSString).expandingTildeInPath
             return load(file: URL(fileURLWithPath: path), label: "\(environmentVariable)=\(raw)")

@@ -21,7 +21,7 @@ public enum ConfigStore {
     }
 
     public static func load(defaults: UserDefaults = .standard, bundle: Bundle = .main,
-                            supportDir: URL? = SupportFiles.dir) -> Result<Loaded, ConfigError> {
+                            supportDir: URL? = SupportFiles.installedDir) -> Result<Loaded, ConfigError> {
         if let dev = DevEnv.dir {
             // Development run: only the dev dir's config.json, never the real settings.
             return loadFile(dev.appendingPathComponent("config.json"), label: "Dev config \(dev.path)/config.json")
@@ -43,7 +43,7 @@ public enum ConfigStore {
     }
 
     /// A config.json exists (Settings can go back to it).
-    public static var hasFile: Bool { SupportFiles.find(SupportFiles.config, bundle: .main, dir: SupportFiles.dir) != nil }
+    public static var hasFile: Bool { SupportFiles.find(SupportFiles.config, bundle: .main, dir: SupportFiles.installedDir) != nil }
 
     static func loadFile(_ file: URL, label: String) -> Result<Loaded, ConfigError> {
         do {

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import RelayLab
 import XCTest
 @testable import RelayCore
 
@@ -106,6 +107,33 @@ final class SelfRepairTests: XCTestCase {
         XCTAssertTrue(s.detail.hasPrefix("Relay  ThreadLayout.height() line 12\n?  ?"), s.detail)
         XCTAssertTrue(s.detail.contains("build 202612210000"))
         XCTAssertNil(CrashReports.summarize("junk"))
+    }
+
+    // MARK: Keychain prompts
+
+    private final class PromptingStore: GoogleTokenStoring, @unchecked Sendable {
+        let answered = DispatchSemaphore(value: 0)
+        func load() throws -> GoogleTokens? { answered.wait(); answered.signal(); return nil }
+        func save(_ tokens: GoogleTokens) throws {}
+        func delete() throws {}
+    }
+
+    /// Dec 2026: an unanswered Keychain prompt held a shared concurrency thread.
+    @MainActor
+    func testAnUnansweredKeychainPromptHoldsNothingUp() async throws {
+        let store = PromptingStore()
+        let dir = try tempDir()
+        let services = (0..<ProcessInfo.processInfo.activeProcessorCount * 2).map { i in
+            GoogleContactsService(config: .success(GoogleOAuthConfig(clientId: "c", clientSecret: "s")),
+                                  transport: GoogleContactsFakeTransport(), tokenStore: store,
+                                  cacheURL: dir.appendingPathComponent("\(i).json"), opener: { _ in true })
+        }
+        services.forEach { $0.start() }
+        try await Task.sleep(for: .milliseconds(200))
+        let other = expectation(description: "other background work runs")
+        Task.detached { other.fulfill() }
+        await fulfillment(of: [other], timeout: 3)
+        store.answered.signal()
     }
 
     // MARK: Config that survives updates
