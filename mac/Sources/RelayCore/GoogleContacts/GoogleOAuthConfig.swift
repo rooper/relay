@@ -22,15 +22,16 @@ public struct GoogleOAuthConfig: Equatable, Sendable {
     /// google-oauth.json. Never crashes: a missing or broken file is an error
     /// the UI shows as is.
     public static func load(bundle: Bundle = .main,
-                            environment: [String: String] = ProcessInfo.processInfo.environment) -> Result<GoogleOAuthConfig, GoogleContactsError> {
+                            environment: [String: String] = ProcessInfo.processInfo.environment,
+                            supportDir: URL? = DevEnv.isDevBuild ? nil : SupportFiles.dir) -> Result<GoogleOAuthConfig, GoogleContactsError> {
         if let raw = environment[environmentVariable]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
             let path = (raw as NSString).expandingTildeInPath
             return load(file: URL(fileURLWithPath: path), label: "\(environmentVariable)=\(raw)")
         }
-        guard let url = bundle.url(forResource: resourceName, withExtension: "json") else {
+        guard let url = SupportFiles.find(SupportFiles.googleOAuth, bundle: bundle, dir: supportDir) else {
             return .failure(GoogleContactsError(kind: .notConfigured, message: notConfiguredMessage))
         }
-        return load(file: url, label: "The google-oauth.json built into Relay")
+        return load(file: url, label: "google-oauth.json")
     }
 
     static func load(file: URL, label: String) -> Result<GoogleOAuthConfig, GoogleContactsError> {

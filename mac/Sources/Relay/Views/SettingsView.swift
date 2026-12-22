@@ -56,7 +56,7 @@ final class SettingsModel: ObservableObject {
         }
     }
 
-    var hasBundledConfig: Bool { Bundle.main.url(forResource: "config", withExtension: "json") != nil }
+    var hasBundledConfig: Bool { ConfigStore.hasFile }
 
     func save(hubURL: String, token: String, cert: String) {
         ConfigStore.save(hubURL: hubURL, token: token, certSHA256: cert)
@@ -124,7 +124,7 @@ struct SettingsView: View {
                     }
                     .keyboardShortcut(.defaultAction)
                     if model.hasBundledConfig {
-                        Button("Use Built-in Config") {
+                        Button("Use config.json") {
                             model.useBuiltIn()
                             loadFields()
                         }
@@ -132,7 +132,7 @@ struct SettingsView: View {
                     if saved && model.configError == nil { Text("Saved").foregroundStyle(.secondary) }
                 }
                 if DevEnv.dir == nil, let src = model.configSource {
-                    Text(src == .settings ? "Using the hub set here." : "Using the hub built into this copy of Relay.")
+                    Text(src == .settings ? "Using the hub set here." : "Using config.json.")
                         .font(.caption).foregroundStyle(.secondary)
                 } else if DevEnv.dir != nil {
                     Text("Development run: the hub comes from RELAY_DEV_DIR/config.json and isn't saved here.")
@@ -169,6 +169,7 @@ struct SettingsView: View {
             ContactsSettingsSection(service: model.contacts)
 
             Section("This Mac") {
+                LabeledContent("Version", value: Incidents.build)
                 LabeledContent("Local database") {
                     Text(model.storePath).font(.caption).textSelection(.enabled)
                 }

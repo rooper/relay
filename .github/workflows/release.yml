@@ -1,0 +1,87 @@
+# Tests, builds and publishes. Macs and hubs install the newest release themselves.
+name: release
+on:
+  push:
+    branches: [main]
+    paths: [hub/**, mac/**, .github/workflows/release.yml]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref: { type: string, required: true }
+
+permissions:
+  contents: write
+concurrency:
+  group: release
+
+env:
+  REF: ${{ inputs.ref || github.sha }}
+
+jobs:
+  hub:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults: { run: { working-directory: hub } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.REF }}" }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: hub/go.mod, cache-dependency-path: hub/go.sum }
+      - run: go vet ./... && go test -race ./...
+      - run: |
+          version=$(git rev-parse --short=12 HEAD:hub)
+          mkdir -p ../out
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags="-s -w -X main.version=$version" \
+              -o ../out/relay-hub-linux-$arch ./cmd/relay-hub
+          done
+          echo "$version" > ../out/hub-version
+      - uses: actions/upload-artifact@v4
+        with: { name: hub, path: out, retention-days: 1 }
+
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults: { run: { working-directory: mac } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.REF }}" }
+      - run: swift test
+      - name: Build and sign
+        env:
+          P12: ${{ secrets.SIGNING_P12 }}
+          PASS: ${{ secrets.SIGNING_PASS }}
+          RELAY_BUNDLE_ID: ${{ vars.RELAY_BUNDLE_ID }}
+          RELAY_UPDATE_URL: https://github.com/${{ github.repository }}/releases/latest/download/manifest.json
+        run: |
+          printf %s "$P12" | base64 -d > "$RUNNER_TEMP/signing.p12"
+          printf %s "$PASS" > "$RUNNER_TEMP/signing.pass"
+          export RELAY_SIGN_P12="$RUNNER_TEMP/signing.p12" RELAY_SIGN_PASS_FILE="$RUNNER_TEMP/signing.pass"
+          scripts/build-app.sh
+          mkdir -p ../out
+          ditto -c -k --keepParent build/Relay.app ../out/Relay.zip
+          plutil -extract CFBundleVersion raw build/Relay.app/Contents/Info.plist > ../out/build
+      - uses: actions/upload-artifact@v4
+        with: { name: mac, path: out, retention-days: 1 }
+
+  publish:
+    needs: [hub, mac]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd out
+          build=$(cat build)
+          url=https://github.com/$GH_REPO/releases/download/build-$build
+          sha() { sha256sum "$1" | cut -d' ' -f1; }
+          jq -n --arg build "$build" --arg hub "$(cat hub-version)" --arg url "$url" \
+            --arg app "$(sha Relay.zip)" --arg amd64 "$(sha relay-hub-linux-amd64)" --arg arm64 "$(sha relay-hub-linux-arm64)" '{
+              build: $build, app_url: "\($url)/Relay.zip", app_sha256: $app, hub_version: $hub,
+              hub_amd64_url: "\($url)/relay-hub-linux-amd64", hub_amd64_sha256: $amd64,
+              hub_arm64_url: "\($url)/relay-hub-linux-arm64", hub_arm64_sha256: $arm64 }' > manifest.json
+          gh release create "build-$build" --target "$REF" --title "Build $build" --notes "" --latest \
+            manifest.json Relay.zip relay-hub-linux-amd64 relay-hub-linux-arm64

@@ -68,7 +68,10 @@ enum ListBannerContent {
                 out.append(ListBannerItem(id: "pair", kind: .info, title: "Pairing — confirm on your phone",
                                           actionTitle: "Show", action: { [weak actions] in actions?.openPairing() }))
             case "connecting":
-                out.append(ListBannerItem(id: "gm", kind: .info, title: "Connecting to Google Messages…", detail: st.error))
+                // The footer says it's connecting; only a stuck one has text.
+                if !st.error.isEmpty {
+                    out.append(ListBannerItem(id: "gm", kind: .info, title: "Connecting to Google Messages…", detail: st.error))
+                }
             case "error":
                 out.append(ListBannerItem(id: "gm", kind: .error, title: "Google Messages error",
                                           detail: st.error.isEmpty ? "The hub reported an error without details." : st.error,
@@ -84,13 +87,7 @@ enum ListBannerContent {
                                               detail: st.browserInactiveReason, actionTitle: "Use Relay here",
                                               action: { [weak actions] in actions?.reclaim() }))
                 }
-                if !st.phoneResponding {
-                    out.append(ListBannerItem(id: "phone", kind: .warning, title: "Phone not responding",
-                                              detail: "Messages will send when your phone is back online."))
-                }
-                if st.phoneBatteryLow {
-                    out.append(ListBannerItem(id: "battery", kind: .info, title: "Phone battery low"))
-                }
+                // Phone offline is in the footer and on each waiting message.
             }
             // Progress and pauses are in the footer; only failures get a banner.
             if !st.backfill.error.isEmpty {

@@ -85,8 +85,14 @@ final class FeedSessionTests: XCTestCase {
         XCTAssertEqual(typed, [["p9"], []])
         engine.handle(SSEEvent(event: "bogus-shape", data: "{}"))
         engine.handle(SSEEvent(event: "status", data: "not json"))
-        await waitUntil(2, "decode error") { session.current.syncError != nil }
-        XCTAssertTrue(session.current.syncError?.contains("didn't match the API contract") ?? false)
+        // One bad event or failed sync is retried, not shown; a lasting failure is.
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNil(session.current.syncError)
+        for _ in 0..<SyncEngine.syncFailuresShown {
+            engine.triggerSync()
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        await waitUntil(5, "lasting failure") { session.current.syncError?.hasPrefix("Sync failed") == true }
     }
 }
 

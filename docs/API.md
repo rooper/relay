@@ -50,10 +50,12 @@ When the phone echoes the real message, the hub marks the `tmp:` row
     "paused": "",
     "error": ""
   },
-  "seq": 0
+  "seq": 0,
+  "version": "23e24e8438f9"
 }
 ```
 
+- `version`: hub build (git tree hash of `hub/`).
 - `state`
   - `unpaired`: no phone paired. Client offers "Pair phone" -> `POST /v1/pair/start`.
   - `pairing`: either `pair_emoji` is set (Google-account pairing: show it
@@ -310,3 +312,15 @@ data: {"conversation_id": "123", "participant_id": "5", "typing": true}
 - A `: ping` comment arrives every 20 s. If nothing arrives for 45 s the
   client drops the connection and reconnects (backoff 1 s, 2 s, 4 s … max 30 s)
   and shows "Can't reach hub" until it reconnects.
+
+### `POST /v1/incidents`
+
+`{"kind": "Sync keeps failing", "detail": "...", "version": "<app build>"}` -> `{"ok": true}`
+
+An app reports a bug, crash or lasting error. `kind` is fixed text, specifics
+go in `detail`. The hub redacts it, groups repeats, and starts the fixer when
+one is configured.
+
+### `GET /v1/incidents`
+
+Recorded incidents, newest first.

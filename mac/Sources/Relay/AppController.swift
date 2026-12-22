@@ -78,6 +78,7 @@ final class AppController: NSObject {
             opened = try LocalStore(path: env.storePath)
         } catch {
             openError = "Couldn't open the local message database at \(env.storePath): \(error.localizedDescription)"
+            Incidents.shared.report("Local database didn't open", error.localizedDescription)
         }
         store = opened
         storeError = openError
@@ -182,6 +183,7 @@ final class AppController: NSObject {
             self.api = api
             mediaCache = cache
             self.engine = engine
+            Incidents.shared.connect(api)
             let hub = loaded.config.hubURL.absoluteString
             Task { [weak self] in
                 // A different hub: the local seq means nothing there. Start clean (off main).

@@ -9,8 +9,7 @@ Google allows one web session per phone. The hub holds it, stores your history, 
 ## Requirements
 
 - macOS 14 or later
-- Swift 6 toolchain (Xcode 16 or the Command Line Tools)
-- Go 1.26 or later, to build the hub
+- Go 1.26 or later, to install the hub
 - A Linux host for the hub, reachable from your Macs
 - An Android phone with Google Messages
 
@@ -25,19 +24,18 @@ Google allows one web session per phone. The hub holds it, stores your history, 
    ARM server: add `RELAY_ARCH=arm64`. GCP VM over IAP: set `GCP_PROJECT`, `GCP_ZONE`, `GCP_VM` instead of `RELAY_SSH`.
 3. Run `deploy/deploy.sh --setup`. It prints the Hub URL, token and certificate SHA-256 for the app.
 
-Update: `deploy/deploy.sh`. Reprint settings: `deploy/deploy.sh --pin`.
+The hub updates itself from this repo's releases. Reprint settings: `deploy/deploy.sh --pin`.
 
 ## Mac app
 
-```sh
-cd mac
-scripts/build-app.sh   # build/Relay.app, ad-hoc signed
-scripts/install.sh     # copies it to /Applications and opens it
-```
+1. Download `Relay.zip` from [Releases](https://github.com/rooper/relay/releases/latest), unzip, move Relay to Applications.
+2. Run `xattr -dr com.apple.quarantine /Applications/Relay.app` (Relay isn't notarized).
+
+It updates itself.
 
 In Relay, open Settings → Hub, enter the Hub URL, token and certificate SHA-256, then Save & Reconnect.
 
-Build options (bundle id, signing identity): see the header of `mac/scripts/build-app.sh`.
+To build it yourself (Swift 6): `mac/scripts/build-app.sh`, then `mac/scripts/install.sh`. Local builds don't update themselves.
 
 ## Pair your phone
 
@@ -50,6 +48,13 @@ The hub keeps the Google session cookies from this sign-in. They give access to 
 ## Google Contacts (optional)
 
 See [docs/GOOGLE_CONTACTS.md](docs/GOOGLE_CONTACTS.md).
+
+## Self-repair (optional, for forks)
+
+Errors go to your hub, redacted. The hub can start [fix.yml](.github/workflows/fix.yml), where Claude fixes the cause and releases the update.
+
+1. Repo secrets: `ANTHROPIC_API_KEY`, `SIGNING_P12` (base64), `SIGNING_PASS`. Variable: `RELAY_BUNDLE_ID`.
+2. In `/etc/relay-hub/env`: `RELAY_FIXER_REPO=you/relay`, `RELAY_FIXER_TOKEN` (fine-grained token, Actions: write).
 
 ## License
 

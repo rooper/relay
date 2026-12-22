@@ -1,7 +1,7 @@
 import Foundation
 
-/// Hub URL + token. UserDefaults (set in Settings) wins; otherwise the
-/// config.json bundled into the app at build time. No silent defaults.
+/// Hub URL + token. UserDefaults (set in Settings) wins; then config.json in
+/// Application Support/Relay; then one built into the app. No silent defaults.
 public enum ConfigStore {
     public static let hubURLKey = "hubURL"
     public static let tokenKey = "token"
@@ -20,7 +20,8 @@ public enum ConfigStore {
         var certSha256: String?
     }
 
-    public static func load(defaults: UserDefaults = .standard, bundle: Bundle = .main) -> Result<Loaded, ConfigError> {
+    public static func load(defaults: UserDefaults = .standard, bundle: Bundle = .main,
+                            supportDir: URL? = SupportFiles.dir) -> Result<Loaded, ConfigError> {
         if let dev = DevEnv.dir {
             // Development run: only the dev dir's config.json, never the real settings.
             return loadFile(dev.appendingPathComponent("config.json"), label: "Dev config \(dev.path)/config.json")
@@ -35,11 +36,14 @@ public enum ConfigStore {
             let dCert = defaults.string(forKey: certKey) ?? ""
             return .success(Loaded(config: RelayConfig(hubURL: url, token: dTok, certSHA256: dCert), source: .settings))
         }
-        if let file = bundle.url(forResource: "config", withExtension: "json") {
-            return loadFile(file, label: "Bundled config.json")
+        if let file = SupportFiles.find(SupportFiles.config, bundle: bundle, dir: supportDir) {
+            return loadFile(file, label: "config.json")
         }
         return .failure(.missing)
     }
+
+    /// A config.json exists (Settings can go back to it).
+    public static var hasFile: Bool { SupportFiles.find(SupportFiles.config, bundle: .main, dir: SupportFiles.dir) != nil }
 
     static func loadFile(_ file: URL, label: String) -> Result<Loaded, ConfigError> {
         do {

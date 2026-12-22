@@ -1,0 +1,118 @@
+import Foundation
+
+/// Sends problems to the hub, which hands them to the fixer. Never shown to
+/// the user. Kept on disk until the hub has them, so a crash or an
+/// unreachable hub loses nothing. The hub redacts them.
+public final class Incidents: @unchecked Sendable {
+    public struct Item: Codable, Equatable, Sendable {
+        public var kind: String
+        public var detail: String
+        public var version: String
+    }
+
+    public static let shared = Incidents(file: SupportFiles.dir.appendingPathComponent("incidents.json"),
+                                         enabled: !DevEnv.isDevBuild && DevEnv.dir == nil)
+    public static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
+
+    static let keep = 50
+    private let file: URL
+    private let enabled: Bool
+    private let queue = DispatchQueue(label: "relay.incidents", qos: .utility)
+    private var items: [Item]
+    private var send: (@Sendable (Item) async throws -> Void)?
+    private var sending = false
+
+    init(file: URL, enabled: Bool) {
+        self.file = file
+        self.enabled = enabled
+        items = enabled ? (try? JSONDecoder().decode([Item].self, from: Data(contentsOf: file))) ?? [] : []
+    }
+
+    /// `kind` is fixed text (it groups occurrences); specifics go in `detail`.
+    public func report(_ kind: String, _ detail: String = "") {
+        guard enabled else { return }
+        let item = Item(kind: kind, detail: String(detail.prefix(6000)), version: Self.build)
+        queue.async { [self] in
+            guard !items.contains(item) else { return }
+            items.append(item)
+            if items.count > Self.keep { items.removeFirst(items.count - Self.keep) }
+            save()
+            flush()
+        }
+    }
+
+    /// The hub to send to (nil: none yet).
+    public func connect(_ api: APIClient?) {
+        connect { [api] item in
+            guard let api else { throw URLError(.notConnectedToInternet) }
+            try await api.reportIncident(item)
+        }
+    }
+
+    func connect(_ send: @escaping @Sendable (Item) async throws -> Void) {
+        queue.async { [self] in
+            self.send = send
+            flush()
+        }
+    }
+
+    /// Call when the hub is reachable again.
+    public func retry() { queue.async { [self] in flush() } }
+
+    private func save() {
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(items).write(to: file, options: .atomic)
+    }
+
+    private func flush() {
+        guard !sending, let send, let item = items.first else { return }
+        sending = true
+        Task {
+            let ok = (try? await send(item)) != nil
+            queue.async { [self] in
+                sending = false
+                guard ok else { return } // the next report or reconnect tries again
+                items.removeAll { $0 == item }
+                save()
+                flush()
+            }
+        }
+    }
+}
+
+/// Turns macOS crash reports of earlier runs into incidents.
+public enum CrashReports {
+    public static func reportNew(defaults: UserDefaults = .standard) {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports")
+        let since = defaults.object(forKey: "crashReportsSeen") as? Date ?? Date().addingTimeInterval(-3 * 86400)
+        var newest = since
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for f in files where f.lastPathComponent.hasPrefix("Relay-") && f.pathExtension == "ips" {
+            guard let at = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, at > since else { continue }
+            newest = max(newest, at)
+            if let text = try? String(contentsOf: f, encoding: .utf8), let (kind, detail) = summarize(text) {
+                Incidents.shared.report(kind, detail)
+            }
+        }
+        defaults.set(newest, forKey: "crashReportsSeen")
+    }
+
+    /// An .ips file is a JSON header line, then a JSON body.
+    static func summarize(_ ips: String) -> (kind: String, detail: String)? {
+        guard let nl = ips.firstIndex(of: "\n"),
+              let body = (try? JSONSerialization.jsonObject(with: Data(ips[ips.index(after: nl)...].utf8))) as? [String: Any] else { return nil }
+        let exc = body["exception"] as? [String: Any]
+        let images = body["usedImages"] as? [[String: Any]] ?? []
+        let threads = body["threads"] as? [[String: Any]] ?? []
+        let crashed = threads.first { $0["triggered"] as? Bool == true }
+        let frames = (crashed?["frames"] as? [[String: Any]] ?? []).prefix(30).map { f -> String in
+            let i = f["imageIndex"] as? Int ?? -1
+            let image = images.indices.contains(i) ? images[i]["name"] as? String ?? "?" : "?"
+            return "\(image)  \(f["symbol"] as? String ?? "?")\((f["sourceLine"] as? Int).map { " line \($0)" } ?? "")"
+        }
+        let app = images.first?["CFBundleVersion"] as? String ?? (body["bundleInfo"] as? [String: Any])?["CFBundleVersion"] as? String ?? "?"
+        let asi = (body["asi"] as? [String: [String]])?.values.flatMap { $0 }.joined(separator: "\n") ?? ""
+        return ("App crashed: \(exc?["type"] as? String ?? "?") \(exc?["signal"] as? String ?? "")",
+                frames.joined(separator: "\n") + "\nbuild \(app)\n" + asi)
+    }
+}

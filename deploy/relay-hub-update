@@ -1,0 +1,47 @@
+#!/bin/bash
+# Installs the newest released hub. Run by relay-hub-update.timer.
+# A build that doesn't come up healthy is rolled back, reported and skipped.
+set -euo pipefail
+
+url=${RELAY_UPDATE_URL:-https://github.com/rooper/relay/releases/latest/download/manifest.json}
+bin=/usr/local/bin/relay-hub
+state=/var/lib/relay-hub-update
+arch=$(uname -m); case $arch in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+install -d -m 700 "$state"
+
+manifest=$(curl -fsSL --max-time 30 "$url")
+field() { python3 -c 'import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$manifest" "$1"; }
+version=$(field hub_version)
+[ "$version" != "$("$bin" version)" ] || exit 0
+[ "$version" != "$(cat "$state/bad" 2>/dev/null)" ] || exit 0
+
+echo "updating to $version"
+curl -fsSL --max-time 300 -o "$state/new" "$(field "hub_${arch}_url")"
+echo "$(field "hub_${arch}_sha256")  $state/new" | sha256sum -c --quiet
+chmod 755 "$state/new"
+[ "$("$state/new" version)" = "$version" ]
+
+. /etc/relay-hub/env
+api() { curl -fsS --max-time 5 -H "Authorization: Bearer $RELAY_TOKEN" "$@"; }
+healthy() {
+  api http://127.0.0.1:8787/v1/status | python3 -c 'import json,sys; sys.exit(json.load(sys.stdin).get("version") != sys.argv[1])' "$1"
+}
+
+cp -p "$bin" "$state/previous"
+install -m 755 "$state/new" "$bin"
+systemctl restart relay-hub
+sleep 30
+if healthy "$version" 2>/dev/null; then
+  echo "updated to $version"
+  exit 0
+fi
+
+echo "$version isn't healthy, rolling back" >&2
+echo "$version" > "$state/bad"
+why=$(journalctl -u relay-hub --since "-1min" -o cat --no-pager | tail -n 30)
+install -m 755 "$state/previous" "$bin"
+systemctl restart relay-hub
+sleep 10
+python3 -c 'import json,sys; print(json.dumps({"kind": "Hub update rolled back", "version": sys.argv[1], "detail": sys.argv[2]}))' "$version" "$why" |
+  api -H 'Content-Type: application/json' -d @- http://127.0.0.1:8787/v1/incidents
+exit 1

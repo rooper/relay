@@ -10,6 +10,9 @@
 #   RELAY_CONFIG             hub config to embed: {"hub_url": "...", "token": "..."}
 #   RELAY_GOOGLE_OAUTH_FILE  Google OAuth Desktop client; default ../.secrets/google-oauth.json
 #   RELAY_VERSION            default 0.1.0
+#   RELAY_BUILD              build number; default the UTC time, yyyymmddHHMM
+#   RELAY_UPDATE_URL         manifest.json the app updates itself from (default: no updates)
+#   RELAY_SIGN_P12, RELAY_SIGN_PASS_FILE   sign with this certificate instead of RELAY_SIGN_IDENTITY
 #
 # Ad-hoc signed apps lose Keychain access on every rebuild (macOS asks again).
 #
@@ -34,7 +37,7 @@ for arg in "$@"; do
 done
 
 VERSION="${RELAY_VERSION:-0.1.0}"
-BUILD_NUM="$(date +%Y%m%d%H%M)"
+BUILD_NUM="${RELAY_BUILD:-$(date -u +%Y%m%d%H%M)}"
 BASE_ID="${RELAY_BUNDLE_ID:-com.example.relay}"
 if ! [[ "$BASE_ID" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]]; then
     echo "ERROR: RELAY_BUNDLE_ID=$BASE_ID is not a reverse-DNS id (e.g. com.example.relay)" >&2
@@ -97,6 +100,11 @@ PY
     else echo "==> no google-oauth.json: Google Contacts will say it isn't set up in this build"; fi
 fi
 
+UPDATE_KEY=""
+if [ "$DEV" = 0 ] && [ -n "${RELAY_UPDATE_URL:-}" ]; then
+    UPDATE_KEY="<key>RelayUpdateURL</key><string>${RELAY_UPDATE_URL}</string>"
+fi
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -110,6 +118,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleShortVersionString</key><string>${VERSION}</string>
     <key>CFBundleVersion</key><string>${BUILD_NUM}</string>
+    ${UPDATE_KEY}
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.social-networking</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -138,6 +147,26 @@ elif [ "$DEV" = 1 ]; then
     echo "==> no embedded config: Relay Dev reads \$RELAY_DEV_DIR/config.json"
 else
     echo "==> no RELAY_CONFIG: the app will ask for the hub URL and token in Settings"
+fi
+
+# codesign only finds identities in keychains on the search list, so the
+# certificate's own keychain joins the list while signing.
+if [ "$DEV" = 0 ] && [ -n "${RELAY_SIGN_P12:-}" ]; then
+    KEYCHAIN="$PWD/build/signing.keychain-db"
+    PASS="$(cat "${RELAY_SIGN_PASS_FILE:?set RELAY_SIGN_PASS_FILE}")"
+    if [ ! -f "$KEYCHAIN" ]; then
+        security create-keychain -p "$PASS" "$KEYCHAIN"
+        security import "$RELAY_SIGN_P12" -k "$KEYCHAIN" -P "$PASS" -T /usr/bin/codesign >/dev/null
+        security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PASS" "$KEYCHAIN" >/dev/null
+    fi
+    security unlock-keychain -p "$PASS" "$KEYCHAIN"
+    IDENTITY="$(security find-identity -p codesigning "$KEYCHAIN" | awk '$2 ~ /^[0-9A-F]{40}$/ {print $2; exit}')"
+    [ -n "$IDENTITY" ] || { echo "ERROR: no signing identity in $RELAY_SIGN_P12" >&2; exit 1; }
+    OLD_LIST=()
+    while IFS= read -r k; do OLD_LIST+=("$k"); done < <(security list-keychains -d user | sed -E 's/^ *"(.*)"$/\1/')
+    restore_keychains() { security list-keychains -d user -s "${OLD_LIST[@]}"; }
+    trap restore_keychains EXIT
+    security list-keychains -d user -s "${OLD_LIST[@]}" "$KEYCHAIN"
 fi
 
 if [ "$IDENTITY" = "-" ]; then

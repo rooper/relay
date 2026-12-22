@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a new Relay hub
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+RandomizedDelaySec=1min
+
+[Install]
+WantedBy=timers.target

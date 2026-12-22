@@ -257,9 +257,11 @@ final class ComposeAvatarView: NSView {
 /// Files waiting to be sent, per conversation, kept in memory across composer
 /// instances (v1 ComposerStaging): switching away and back keeps them.
 @MainActor
-final class ComposeStagingStore {
-    static let shared = ComposeStagingStore()
+public final class ComposeStagingStore {
+    public static let shared = ComposeStagingStore()
     private var files: [String: [URL]] = [:]
+    /// Attachments wait somewhere (they live only in memory).
+    public var hasFiles: Bool { !files.isEmpty }
 
     func files(for conversationId: String) -> [URL] { files[conversationId] ?? [] }
 

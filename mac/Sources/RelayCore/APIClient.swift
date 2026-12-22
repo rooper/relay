@@ -233,6 +233,10 @@ public final class APIClient: @unchecked Sendable {
         try await getJSON("/v1/contacts")
     }
 
+    public func reportIncident(_ i: Incidents.Item) async throws {
+        let _: OK = try await postJSON("/v1/incidents", body: ["kind": i.kind, "detail": i.detail, "version": i.version])
+    }
+
     public func pairStart() async throws { let _: OK = try await postJSON("/v1/pair/start") }
     /// Google-account pairing with the cookies from the sign-in window.
     /// Returns the emoji to tap on the phone.

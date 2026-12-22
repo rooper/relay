@@ -8,3 +8,5 @@
 - Never commit secrets: hub tokens, OAuth clients, cert pins, message data. They live in `.secrets/` (gitignored). Personal notes go in `CLAUDE.local.md` (gitignored).
 - No silent fallbacks. Errors must surface as visible text.
 - Be conservative with Google: one session per phone, request rates at or below mautrix-gmessages defaults (constants in `hub/internal/gm/sync.go` and `actions.go`). No polling loops or bursts.
+- Pushing to `main` ships: `release.yml` tests and publishes, then Macs (`Updater.swift`) and hubs (`deploy/relay-hub-update`) install it within about 10 minutes.
+- Errors become incidents (`hub/internal/incident`, `Incidents.swift`) and start the fixer (`fix.yml`, `.github/FIXER.md`). Log a hub problem at error level only if code should change because of it.

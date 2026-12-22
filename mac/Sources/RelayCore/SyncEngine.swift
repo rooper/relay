@@ -13,7 +13,8 @@ public final class SyncEngine: ObservableObject {
 
     @Published public private(set) var link: Link = .connecting { didSet { changed(.session) } }
     @Published public private(set) var hubStatus: HubStatus? { didSet { changed(.session) } }
-    /// Last sync/decoding failure; nil after the next successful sync.
+    /// Why syncing keeps failing; nil after the next successful sync. One
+    /// failure is retried quietly: it's set after `syncFailuresShown` in a row.
     @Published public private(set) var syncError: String? { didSet { changed(.session) } }
     /// conversationId -> participantId -> expiry
     @Published public private(set) var typing: [String: [String: Date]] = [:] { didSet { changed(.typing) } }
@@ -43,6 +44,13 @@ public final class SyncEngine: ObservableObject {
     private var syncing = false
     private var syncAgain = false
     private var openedThisAttempt = false
+    static let syncFailuresShown = 4
+    /// How long the hub must stay away before it's `.unreachable` (sleep,
+    /// Wi-Fi and VPN changes recover well within this).
+    static let unreachableAfter: TimeInterval = 45
+    private var downSince: Date?
+    private var syncFailures = 0
+    private var syncRetry: Task<Void, Never>?
 
     private func markOpened() { openedThisAttempt = true }
 
@@ -59,6 +67,16 @@ public final class SyncEngine: ObservableObject {
     public func stop() {
         runTask?.cancel()
         runTask = nil
+        syncRetry?.cancel()
+        syncRetry = nil
+    }
+
+    /// The Mac woke up or the network changed: don't wait for the old
+    /// connection to time out or the backoff to end.
+    public func reconnectNow() {
+        guard runTask != nil else { return }
+        stop()
+        start()
     }
 
     /// Updates hub status immediately (e.g. after an action) without waiting for an event.
@@ -66,7 +84,7 @@ public final class SyncEngine: ObservableObject {
         do {
             hubStatus = try await api.status()
         } catch {
-            syncError = error.localizedDescription
+            triggerSync() // retries, and shows the error if it persists
         }
     }
 
@@ -75,7 +93,7 @@ public final class SyncEngine: ObservableObject {
     private func runLoop() async {
         var backoff: UInt64 = 1
         while !Task.isCancelled {
-            link = .connecting
+            if case .unreachable = link {} else { link = .connecting }
             openedThisAttempt = false
             do {
                 let conn = SSEConnection(api: api)
@@ -88,7 +106,13 @@ public final class SyncEngine: ObservableObject {
                     })
             } catch {
                 if Task.isCancelled { return }
-                link = .unreachable(error.localizedDescription)
+                let since = downSince ?? Date()
+                downSince = since
+                if Date().timeIntervalSince(since) >= Self.unreachableAfter {
+                    link = .unreachable(error.localizedDescription)
+                } else if link != .connecting {
+                    link = .connecting
+                }
             }
             if Task.isCancelled { return }
             if openedThisAttempt { backoff = 1 }
@@ -106,6 +130,8 @@ public final class SyncEngine: ObservableObject {
                 let hello = try dec.decode(HelloEvent.self, from: data)
                 if let s = hello.status { hubStatus = s }
                 link = .live
+                downSince = nil
+                Incidents.shared.retry()
                 triggerSync()
             case "status":
                 hubStatus = try dec.decode(HubStatus.self, from: data)
@@ -119,7 +145,8 @@ public final class SyncEngine: ObservableObject {
                 break
             }
         } catch {
-            syncError = "Hub sent a '\(ev.event)' event that didn't match the API contract: \(error)"
+            Incidents.shared.report("Hub event didn't match the API contract", "\(ev.event): \(error)")
+            triggerSync()
         }
     }
 
@@ -172,12 +199,28 @@ public final class SyncEngine: ObservableObject {
                 do {
                     try await self.syncAll()
                     self.syncError = nil
+                    self.syncFailures = 0
                     self.lastSyncedAt = Date()
                 } catch {
-                    self.syncError = "Sync failed: \(error.localizedDescription)"
+                    self.syncFailed(error)
                 }
             } while self.syncAgain
             self.syncing = false
+        }
+    }
+
+    private func syncFailed(_ error: Error) {
+        syncFailures += 1
+        if syncFailures == Self.syncFailuresShown {
+            Incidents.shared.report("Sync keeps failing", error.localizedDescription)
+        }
+        if syncFailures >= Self.syncFailuresShown { syncError = "Sync failed: \(error.localizedDescription)" }
+        guard runTask != nil else { return }
+        let wait = min(60, 2 << min(syncFailures, 5))
+        syncRetry?.cancel()
+        syncRetry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            if !Task.isCancelled { self?.triggerSync() }
         }
     }
 

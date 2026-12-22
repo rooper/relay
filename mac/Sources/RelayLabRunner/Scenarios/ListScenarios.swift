@@ -528,9 +528,6 @@ struct ListModesScenario: LabScenario {
 
         lab.step("banners")
         h.sidebar.setAppBannerItems([
-            ListBannerItem(id: "hang", kind: .warning, title: "Relay froze for 6 seconds",
-                           detail: "What it was doing is saved in ~/Library/Logs/Relay Dev/hang-123.txt. Please send that file.",
-                           actionTitle: "Show File", action: {}),
             ListBannerItem(id: "store", kind: .error, title: "Local database unavailable", detail: "disk I/O error"),
         ])
         h.session.push(SessionSnapshot(link: .unreachable("The request timed out."), hub: nil,
@@ -538,7 +535,7 @@ struct ListModesScenario: LabScenario {
                                        lastSyncedAt: nil, configError: nil))
         await lab.pump(0.1)
         st = h.sidebar.debugState
-        lab.expect(st.bannerTitles == ["Relay froze for 6 seconds", "Local database unavailable",
+        lab.expect(st.bannerTitles == ["Local database unavailable",
                                        "Can't reach hub — showing saved messages", "Sync problem"], "banners: \(st.bannerTitles)")
         lab.expect(st.footerLink == "Hub offline", "link dot says \(st.footerLink)")
         Self.click("Resync", in: h)
@@ -564,8 +561,8 @@ struct ListModesScenario: LabScenario {
                                        syncError: nil, lastSyncedAt: nil, configError: nil))
         await lab.pump(0.1)
         st = h.sidebar.debugState
-        lab.expect(st.bannerTitles == ["Google Messages was opened in another browser", "Phone not responding",
-                                       "Phone battery low", "Couldn't load message history"], "connected issues: \(st.bannerTitles)")
+        lab.expect(st.bannerTitles == ["Google Messages was opened in another browser",
+                                       "Couldn't load message history"], "connected issues: \(st.bannerTitles)")
         lab.expect(st.footerLink == "Phone offline", "link dot says \(st.footerLink)")
         lab.expect(st.footerHistory == "History paused", "history says \(st.footerHistory ?? "nil")")
         Self.click("Use Relay here", in: h)

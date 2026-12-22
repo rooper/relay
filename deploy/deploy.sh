@@ -111,7 +111,7 @@ if [ "$setup" = 1 ]; then
     unset token
   fi
   echo "==> uploading setup files"
-  upload deploy/setup-vm.sh deploy/relay-hub.service .secrets/relay-hub.env "$dest":/tmp/
+  upload deploy/setup-vm.sh deploy/relay-hub.service deploy/relay-hub-update deploy/relay-hub-update.service deploy/relay-hub-update.timer .secrets/relay-hub.env "$dest":/tmp/
   remote "$asroot"' $S bash /tmp/setup-vm.sh'
 fi
 

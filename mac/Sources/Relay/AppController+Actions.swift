@@ -157,7 +157,7 @@ extension AppController: RelayActions {
             markReadFailures[conversationId] = n
             if n >= 4 {
                 markReadFailures[conversationId] = nil
-                alerts.error("Couldn't mark as read after several tries: \(error.localizedDescription)")
+                Incidents.shared.report("Marking as read keeps failing", error.localizedDescription)
             } else {
                 try? await Task.sleep(nanoseconds: UInt64(n) * 10_000_000_000)
                 markReadIfNeeded(conversationId: conversationId)

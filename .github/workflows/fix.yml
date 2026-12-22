@@ -1,0 +1,78 @@
+# Claude fixes what the hub and apps report, and the fix ships itself.
+# The hub starts this with new incidents (hub/internal/incident). Weekly, it
+# also updates libgm, which must keep up with Google Messages.
+name: fix
+on:
+  workflow_dispatch:
+    inputs:
+      incidents: { description: Redacted incident reports (JSON), required: true }
+  schedule:
+    - cron: "17 9 * * 1"
+
+permissions:
+  contents: write
+concurrency:
+  group: fix
+
+jobs:
+  fix:
+    runs-on: macos-26
+    timeout-minutes: 75
+    outputs:
+      sha: ${{ steps.push.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main, fetch-depth: 0 }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: hub/go.mod, cache-dependency-path: hub/go.sum }
+      - run: |
+          git config user.name "Relay fixer"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Update libgm
+        if: github.event_name == 'schedule'
+        run: |
+          cd hub
+          go get go.mau.fi/mautrix-gmessages@latest && go mod tidy
+          if git diff --quiet; then exit 0; fi
+          if go vet ./... && go test ./...; then
+            git commit -qam "Update libgm to $(go list -m -f '{{.Version}}' go.mau.fi/mautrix-gmessages)"
+          else
+            echo '[{"source":"hub","kind":"The weekly libgm update (uncommitted in hub/go.mod) breaks the build or tests"}]' > "$RUNNER_TEMP/incidents.json"
+          fi
+
+      - name: Fix
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          in="$RUNNER_TEMP/incidents.json"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then jq -r .inputs.incidents "$GITHUB_EVENT_PATH" > "$in"; fi
+          [ -s "$in" ] || exit 0
+          npm install -g --silent @anthropic-ai/claude-code
+          before=$(git rev-parse HEAD)
+          # Logs here are public, so the transcript stays on the runner.
+          status=0
+          { cat .github/FIXER.md; echo; cat "$in"; } |
+            claude -p --model claude-opus-5-6 --effort high --max-budget-usd 2.50 --dangerously-skip-permissions \
+              > "$RUNNER_TEMP/fixer.log" 2>&1 || status=$?
+          git log --stat "$before"..HEAD
+          if [ "$status" != 0 ] && [ "$(git rev-parse HEAD)" = "$before" ]; then
+            echo "::error::The fixer stopped without a fix (exit $status): API key, credit or budget"
+            exit 1
+          fi
+
+      - name: Push
+        id: push
+        run: |
+          git checkout -q -- . && git fetch -q origin main
+          if [ -n "$(git log origin/main..HEAD --oneline)" ]; then
+            git rebase origin/main && git push origin HEAD:main
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    needs: fix
+    if: needs.fix.outputs.sha != ''
+    uses: ./.github/workflows/release.yml
+    with: { ref: "${{ needs.fix.outputs.sha }}" }
+    secrets: inherit
