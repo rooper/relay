@@ -54,7 +54,7 @@ See [docs/GOOGLE_CONTACTS.md](docs/GOOGLE_CONTACTS.md).
 Errors go to your hub, redacted. The hub can start [fix.yml](.github/workflows/fix.yml), where Claude fixes the cause and releases the update.
 
 1. Repo secrets: `ANTHROPIC_API_KEY`, `SIGNING_P12` (base64), `SIGNING_PASS`. Variable: `RELAY_BUNDLE_ID`.
-2. In `/etc/relay-hub/env`: `RELAY_FIXER_REPO=you/relay`, `RELAY_FIXER_TOKEN` (fine-grained token, Actions: write).
+2. Save a fine-grained GitHub token (this repo only, Actions: write) as `.secrets/fixer-token`, then run `deploy/deploy.sh --fixer`.
 
 ## License
 

@@ -4,6 +4,7 @@
 #   deploy/deploy.sh --setup   first install; prints the app settings
 #   deploy/deploy.sh           build, upload, restart
 #   deploy/deploy.sh --pin     print the app settings
+#   deploy/deploy.sh --fixer   let the hub start the fixer (token: .secrets/fixer-token)
 #   add -n to print commands without running them
 #
 # Settings (environment, else .secrets/deploy.env):
@@ -17,11 +18,12 @@ cd "$(dirname "$0")/.."
 die() { echo "deploy.sh: $*" >&2; exit 1; }
 usage() { awk 'NR>1 && /^#/ {sub(/^# ?/, ""); print; next} NR>1 {exit}' "$0"; exit "${1:-0}"; }
 
-setup=0 pin=0 dry=0
+setup=0 pin=0 fixer=0 dry=0
 for a in "$@"; do
   case $a in
     --setup) setup=1 ;;
     --pin) pin=1 ;;
+    --fixer) fixer=1 ;;
     -n|--dry-run) dry=1 ;;
     -h|--help) usage ;;
     *) die "unknown argument: $a (see -h)" ;;
@@ -85,6 +87,26 @@ settings() {
 
 if [ "$pin" = 1 ]; then
   settings
+  exit 0
+fi
+
+if [ "$fixer" = 1 ]; then
+  repo=${RELAY_FIXER_REPO:-$(git remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##')}
+  token=$(tr -d '[:space:]' < .secrets/fixer-token) || die "put the GitHub token in .secrets/fixer-token"
+  case $token in github_pat_*[!A-Za-z0-9_]*) die ".secrets/fixer-token isn't a GitHub token" ;; github_pat_*) ;; *) die ".secrets/fixer-token isn't a fine-grained GitHub token" ;; esac
+  chmod 600 .secrets/fixer-token
+  # Over stdin, so the token is in no command line.
+  { printf 'repo=%s token=%s\n' "$repo" "$token"; cat <<'REMOTE'
+set -euo pipefail
+umask 077
+f=/etc/relay-hub/env
+grep -v '^RELAY_FIXER_' "$f" > "$f.new"
+printf 'RELAY_FIXER_REPO=%s\nRELAY_FIXER_TOKEN=%s\n' "$repo" "$token" >> "$f.new"
+chown root:relay "$f.new" && chmod 640 "$f.new" && mv "$f.new" "$f"
+systemctl restart relay-hub && sleep 2 && systemctl is-active relay-hub
+REMOTE
+  } | remote "$asroot"' $S bash -s'
+  echo "==> the hub starts the fixer in $repo"
   exit 0
 fi
 
