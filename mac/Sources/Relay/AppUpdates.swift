@@ -16,6 +16,7 @@ final class AppUpdates {
     private weak var app: AppController?
     private var ready: URL?
     private var lastFailure: String?
+    private var offlineChecks = 0
 
     init() { updater = Updater() }
 
@@ -62,8 +63,11 @@ final class AppUpdates {
         do {
             ready = try await updater.prepare()
             lastFailure = nil
-        } catch is URLError {
-            // Offline: the next check gets it.
+            offlineChecks = 0
+        } catch let error as URLError {
+            // Offline: a later check gets it. Hours of this is a firewall or a wrong URL.
+            offlineChecks += 1
+            if offlineChecks == 12 { Incidents.shared.report("Can't check for updates", error.localizedDescription) }
         } catch {
             if error.localizedDescription != lastFailure { Incidents.shared.report("Update failed", error.localizedDescription) }
             lastFailure = error.localizedDescription

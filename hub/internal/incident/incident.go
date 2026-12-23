@@ -152,7 +152,8 @@ func (r *Reporter) flush(ctx context.Context, now time.Time) error {
 		if i.SentAt > now.Add(-24*time.Hour).Unix() {
 			runs[i.SentAt] = true
 		}
-		if due(i, now) && size+len(i.Detail) < 40_000 { // GitHub takes 64 KB of inputs
+		stale := i.Source == "hub" && i.Version != r.Version      // from a build that's gone; it's recorded again if it recurs
+		if !stale && due(i, now) && size+len(i.Detail) < 40_000 { // GitHub takes 64 KB of inputs
 			batch = append(batch, i)
 			size += len(i.Detail)
 		}

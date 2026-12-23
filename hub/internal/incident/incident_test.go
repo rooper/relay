@@ -80,6 +80,11 @@ func TestSendsOnceThenAgainOnlyIfFixDidNotHelp(t *testing.T) {
 	if len(*got) != 1 {
 		t.Fatalf("sent %d times, want 1", len(*got))
 	}
+	r.Version = "v2"
+	flush(now.Add(3 * time.Hour)) // not seen since the update
+	if len(*got) != 1 {
+		t.Fatal("sent an error of the build it replaced")
+	}
 	report("v2")
 	flush(now.Add(time.Hour)) // too soon
 	if len(*got) != 1 {
