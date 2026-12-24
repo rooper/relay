@@ -18,5 +18,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
         run: |
-          never_ran=$(gh api "$RUN/jobs" -q '[.jobs[] | select(.conclusion == "failure" and (.steps | length) == 0)] | length')
+          never_ran=$(gh api "$RUN/jobs" -q '[.jobs[] | select(.conclusion != "skipped" and .runner_id == 0)] | length')
           if [ "$never_ran" -gt 0 ]; then gh api -X POST "$RUN/rerun-failed-jobs"; fi
