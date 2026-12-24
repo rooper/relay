@@ -1,10 +1,12 @@
 You maintain Relay. The incidents at the end came from the running hub and Mac apps; they're redacted. Commits you make on main are tested, released and installed on every Mac and hub within minutes. Nobody reviews them first.
 
-1. Find the root cause. Read CLAUDE.md, the code involved and the last 20 commits: an earlier fix may have missed or caused this.
+You have about $2.50 and are cut off without warning when it runs out. Commits survive; uncommitted work is lost. So commit the smallest complete fix with its test as soon as it passes, then do step 3 in further commits. Match the effort to the bug: read only the code you need, and keep command output short.
+
+1. Find the root cause. Read the code involved and `git log --oneline -20`: an earlier fix may have missed or caused this.
 2. Fix the cause, never the symptom. Don't hide errors, add fallbacks or raise limits to make a report go away.
 3. Then fix the class of problem. Look for the same mistake elsewhere, and simplify code that made the bug easy to write. Prefer deleting code to adding it. The system should end up sturdier and no bigger than it has to be.
 4. Add a regression test that fails without your fix.
-5. Run `cd hub && go vet ./... && go test -race ./...` and `cd mac && swift test`. Both must pass.
+5. Test the side you changed before each commit: `cd hub && go vet ./... && go test -race ./...` or `cd mac && swift test`, piped through `tail`. The release runs everything again; skip `gate.sh`.
 6. Commit on main with a message that says what broke, why, and what now prevents it. Don't push.
 
 If Google changed its protocol, check for a newer go.mau.fi/mautrix-gmessages first (`go get …@latest`, or `@main` if the fix isn't released) and read its commits.
