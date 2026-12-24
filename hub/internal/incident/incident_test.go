@@ -3,8 +3,10 @@ package incident
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -128,4 +130,32 @@ func TestErrorLogLinesBecomeIncidents(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("no incident")
+}
+
+func TestWorkCancelledByStoppingIsNotAnIncident(t *testing.T) {
+	r, _ := reporter(t)
+	stopping := make(chan struct{})
+	r.Stopping = stopping
+	log := zerolog.New(zerolog.MultiLevelWriter(r))
+	log.Err(context.Canceled).Msg("Cancelled while running")
+	close(stopping)
+	log.Err(fmt.Errorf("list chats: %w", context.Canceled)).Msg("Cancelled by stopping")
+	log.Error().Str("error", "disk full").Msg("Failed while stopping")
+
+	var kinds []string
+	for deadline := time.Now().Add(5 * time.Second); len(kinds) < 2 && time.Now().Before(deadline); {
+		time.Sleep(100 * time.Millisecond) // lines are recorded in the background
+		list, err := r.Store.Incidents(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		kinds = nil
+		for _, i := range list {
+			kinds = append(kinds, i.Kind)
+		}
+	}
+	slices.Sort(kinds)
+	if want := []string{"Cancelled while running", "Failed while stopping"}; !slices.Equal(kinds, want) {
+		t.Fatalf("recorded %q, want %q", kinds, want)
+	}
 }

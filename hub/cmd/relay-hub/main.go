@@ -134,6 +134,7 @@ func serve(args []string) {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	reporter.Stopping = ctx.Done()
 	mgr := gm.New(ctx, st, *dataDir, log)
 	srv := &api.Server{Store: st, GM: mgr, Token: tok, Log: log, Version: version, Incidents: reporter}
 	mgr.OnStatus = func(s gm.Status) {

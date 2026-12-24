@@ -42,6 +42,8 @@ type Reporter struct {
 	Token   string // GitHub token that may start workflows in Repo
 	Log     zerolog.Logger
 	API     string // tests; default api.github.com
+	// Stopping is closed when the hub starts to stop.
+	Stopping <-chan struct{}
 
 	kick chan struct{}
 }
@@ -69,7 +71,8 @@ func (r *Reporter) Report(ctx context.Context, source, kind, detail, version str
 }
 
 // Write receives the hub's own log as JSON lines (a zerolog.LevelWriter):
-// every error-level line is an incident, so nothing needs to report twice.
+// every error-level line is an incident, so nothing needs to report twice. The
+// exception is work the hub cancelled itself in order to stop.
 func (r *Reporter) Write(p []byte) (int, error) { return len(p), nil }
 
 func (r *Reporter) WriteLevel(level zerolog.Level, p []byte) (int, error) {
@@ -79,6 +82,13 @@ func (r *Reporter) WriteLevel(level zerolog.Level, p []byte) (int, error) {
 	var line map[string]any
 	if err := json.Unmarshal(p, &line); err != nil {
 		return len(p), nil
+	}
+	if e, _ := line["error"].(string); strings.Contains(e, context.Canceled.Error()) {
+		select {
+		case <-r.Stopping:
+			return len(p), nil
+		default:
+		}
 	}
 	msg, _ := line["message"].(string)
 	detail := ""
