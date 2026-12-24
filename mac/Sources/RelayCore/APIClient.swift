@@ -19,10 +19,13 @@ public struct RelayConfig: Equatable, Sendable {
 public struct APIError: LocalizedError, Sendable {
     public var statusCode: Int?
     public var message: String
+    /// For incidents: what happened, without `message`.
+    public var code: String
 
-    public init(statusCode: Int?, message: String) {
+    public init(statusCode: Int?, message: String, code: String? = nil) {
         self.statusCode = statusCode
         self.message = message
+        self.code = code ?? statusCode.map { "hub HTTP \($0)" } ?? "hub connection"
     }
 
     public var errorDescription: String? {
@@ -102,7 +105,7 @@ public final class APIClient: @unchecked Sendable {
                     attempt += 1
                     continue
                 }
-                throw APIError(statusCode: nil, message: unreachableMessage(err))
+                throw APIError(statusCode: nil, message: unreachableMessage(err), code: "NSURLErrorDomain code \(err.errorCode)")
             }
         }
         guard let http = resp as? HTTPURLResponse else {
@@ -159,7 +162,8 @@ public final class APIClient: @unchecked Sendable {
         do {
             return try JSONCoding.decoder().decode(T.self, from: data)
         } catch {
-            throw APIError(statusCode: nil, message: "Hub response for \(path) didn't match the API contract: \(error)")
+            throw APIError(statusCode: nil, message: "Hub response for \(path) didn't match the API contract: \(error)",
+                           code: "response \(T.self): \(Incidents.code(error))")
         }
     }
 

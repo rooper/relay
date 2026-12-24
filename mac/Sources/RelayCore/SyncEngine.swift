@@ -145,7 +145,7 @@ public final class SyncEngine: ObservableObject {
                 break
             }
         } catch {
-            Incidents.shared.report("Hub event didn't match the API contract", "\(ev.event): \(error)")
+            Incidents.shared.report("Hub event didn't match the API contract", Incidents.code(error))
             triggerSync()
         }
     }
@@ -212,7 +212,7 @@ public final class SyncEngine: ObservableObject {
     private func syncFailed(_ error: Error) {
         syncFailures += 1
         if syncFailures == Self.syncFailuresShown {
-            Incidents.shared.report("Sync keeps failing", error.localizedDescription)
+            Incidents.shared.report("Sync keeps failing", Incidents.code(error))
         }
         if syncFailures >= Self.syncFailuresShown { syncError = "Sync failed: \(error.localizedDescription)" }
         guard runTask != nil else { return }

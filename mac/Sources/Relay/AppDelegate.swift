@@ -29,7 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func launch() async {
         if !DevEnv.isDevBuild, DevEnv.dir == nil {
             do { try SupportFiles.adoptBundled() } catch {
-                Incidents.shared.report("Couldn't keep the built-in config", error.localizedDescription)
+                Incidents.shared.report("Couldn't keep the built-in config", Incidents.code(error))
             }
             // Before the UI, so a crash at launch still gets reported.
             if case .success(let c) = ConfigStore.load() { Incidents.shared.connect(APIClient(config: c.config)) }

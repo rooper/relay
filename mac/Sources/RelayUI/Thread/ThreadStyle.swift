@@ -134,12 +134,15 @@ enum ThreadTextTools {
         }
     }
 
+    /// Others (smb, file, shortcuts, …) would let a message open apps or connect to servers.
+    static let linkSchemes: Set<String> = ["http", "https", "mailto", "tel"]
+
     /// Links in `text` (UTF-16 ranges), offset by `offset`.
     static func links(in text: String, detector: NSDataDetector?, offset: Int = 0) -> [ThreadLink] {
         guard let detector, !text.isEmpty else { return [] }
         let ns = text as NSString
         return detector.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { m in
-            guard let url = m.url else { return nil }
+            guard let url = m.url, linkSchemes.contains(url.scheme?.lowercased() ?? "") else { return nil }
             return ThreadLink(location: m.range.location + offset, length: m.range.length, url: url)
         }
     }

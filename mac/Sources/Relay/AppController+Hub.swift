@@ -82,7 +82,7 @@ extension AppController {
                 guard let self else { return }
                 let name = self.conversation(id: conversationId)?.displayName ?? "the conversation"
                 self.notifier.postProblem(title: "Reply to \(name) not sent", body: error.localizedDescription)
-                self.alerts.error("Your reply to \(name) wasn't sent: \(error.localizedDescription)")
+                self.alerts.error("Your reply to \(name) wasn't sent: \(error.localizedDescription)", cause: error)
             }
         }
     }

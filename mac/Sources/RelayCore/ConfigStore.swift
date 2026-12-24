@@ -30,7 +30,7 @@ public enum ConfigStore {
         let dTok = defaults.string(forKey: tokenKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !dURL.isEmpty || !dTok.isEmpty {
             guard let url = validURL(dURL) else {
-                return .failure(.invalid("Hub URL in Settings isn't a valid http(s) URL: \"\(dURL)\""))
+                return .failure(.invalid("Hub URL in Settings isn't a valid https URL: \"\(dURL)\""))
             }
             guard !dTok.isEmpty else { return .failure(.invalid("Token in Settings is empty")) }
             let dCert = defaults.string(forKey: certKey) ?? ""
@@ -59,9 +59,10 @@ public enum ConfigStore {
         }
     }
 
+    /// https, or http to this Mac: anything else would send the token in the clear.
     public static func validURL(_ s: String) -> URL? {
         guard let url = URL(string: s), let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https", url.host != nil else { return nil }
+              let host = url.host, scheme == "https" || (scheme == "http" && DevEnv.isLoopback(host)) else { return nil }
         return url
     }
 

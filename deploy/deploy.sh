@@ -117,6 +117,13 @@ bin=bin/relay-hub-linux-$arch
 echo "==> building linux/$arch"
 (cd hub && run env GOTOOLCHAIN=auto CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w -X main.version=$(git rev-parse --short=12 HEAD:hub)" -o "$bin" ./cmd/relay-hub)
 
+# A private folder: other users of the server can't swap what root installs.
+if [ "$dry" = 1 ]; then
+  tmp='<tmp>'
+else
+  tmp=$(remote 'mktemp -d /tmp/relay.XXXXXXXXXX' | tr -d '\r' | grep -E '^/tmp/relay\.[A-Za-z0-9]+$' | tail -n 1) || die "can't make a folder on the server"
+fi
+
 if [ "$setup" = 1 ]; then
   if [ ! -s .secrets/hub-token ]; then
     echo "==> creating .secrets/hub-token"
@@ -133,13 +140,13 @@ if [ "$setup" = 1 ]; then
     unset token
   fi
   echo "==> uploading setup files"
-  upload deploy/setup-vm.sh deploy/relay-hub.service deploy/relay-hub-update deploy/relay-hub-update.service deploy/relay-hub-update.timer .secrets/relay-hub.env "$dest":/tmp/
-  remote "$asroot"' $S bash /tmp/setup-vm.sh'
+  upload deploy/setup-vm.sh deploy/relay-hub.service deploy/relay-hub-update deploy/relay-hub-update.service deploy/relay-hub-update.timer deploy/signing.pub .secrets/relay-hub.env "$dest:$tmp/"
+  remote "$asroot \$S bash $tmp/setup-vm.sh"
 fi
 
 echo "==> uploading binary"
-upload "hub/$bin" "$dest":/tmp/relay-hub
-remote "$asroot"' $S install -m 755 /tmp/relay-hub /usr/local/bin/relay-hub && rm /tmp/relay-hub && $S systemctl restart relay-hub && sleep 2 && systemctl is-active relay-hub'
+upload "hub/$bin" "$dest:$tmp/relay-hub"
+remote "$asroot \$S install -m 755 $tmp/relay-hub /usr/local/bin/relay-hub && rm -r $tmp"' && $S systemctl restart relay-hub && sleep 2 && systemctl is-active relay-hub'
 echo "==> deployed"
 
 if [ "$setup" = 1 ]; then

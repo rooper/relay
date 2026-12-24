@@ -78,6 +78,7 @@ public final class Updater: @unchecked Sendable {
 
     /// Swaps `new` in for the running app, keeping the old one until it worked.
     public func install(_ new: URL) throws {
+        try Self.checkSameSigner(new, as: app) // again: it may have waited here for hours
         let fm = FileManager.default
         let old = work.appendingPathComponent("previous.app", isDirectory: true)
         try? fm.removeItem(at: old)

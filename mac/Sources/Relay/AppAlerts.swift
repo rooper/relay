@@ -30,11 +30,10 @@ final class AppAlerts {
     }
 
     /// v1 `actionError`: an alert titled "Relay" with the message and OK.
-    /// Also an incident: where it was raised plus the part after the first
-    /// colon (what's before it can name a person or a file).
-    func error(_ message: String, function: String = #function) {
-        let why = message.range(of: ": ").map { String(message[$0.upperBound...]) } ?? ""
-        Incidents.shared.report("Error shown in \(function)", why)
+    /// Also an incident, as the place and the error's code: `message` can name
+    /// a person or a file someone sent.
+    func error(_ message: String, cause: Error? = nil, function: String = #function) {
+        Incidents.shared.report("Error shown in \(function)", cause.map(Incidents.code) ?? "")
         if let lab {
             lab.recordError(message)
             return

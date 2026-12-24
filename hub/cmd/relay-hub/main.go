@@ -158,6 +158,7 @@ func serve(args []string) {
 		hs := &http.Server{
 			Handler:           h,
 			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       time.Minute,
 			BaseContext:       func(net.Listener) context.Context { return ctx },
 			ErrorLog:          stdlog.New(io.Discard, "", 0), // TLS handshake noise from scanners
 		}
@@ -190,7 +191,7 @@ func serve(args []string) {
 		if err != nil {
 			log.Fatal().Err(err).Msg("Can't listen for HTTPS")
 		}
-		tlsLn := tls.NewListener(tln, &tls.Config{
+		tlsLn := tls.NewListener(api.LimitListener(tln), &tls.Config{
 			Certificates: []tls.Certificate{cert},
 			MinVersion:   tls.VersionTLS12,
 			NextProtos:   []string{"h2", "http/1.1"},

@@ -78,7 +78,7 @@ final class AppController: NSObject {
             opened = try LocalStore(path: env.storePath)
         } catch {
             openError = "Couldn't open the local message database at \(env.storePath): \(error.localizedDescription)"
-            Incidents.shared.report("Local database didn't open", error.localizedDescription)
+            Incidents.shared.report("Local database didn't open", Incidents.code(error))
         }
         store = opened
         storeError = openError

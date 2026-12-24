@@ -33,7 +33,7 @@ const (
 )
 
 // soft matches errors that are normal when the phone or network goes away.
-var soft = regexp.MustCompile(`(?i)phone did not respond|deadline exceeded|context canceled|connection reset|timed? ?out|no such host|EOF|not connected|offline|unreachable|HTTP 5\d\d|could not connect|connection was lost`)
+var soft = regexp.MustCompile(`(?i)phone did not respond|deadline exceeded|context canceled|connection reset|timed? ?out|no such host|EOF|not connected|offline|unreachable|HTTP 5\d\d|NSURLErrorDomain|hub connection|could not connect|connection was lost`)
 
 type Reporter struct {
 	Store   *store.Store
@@ -220,18 +220,26 @@ var redactions = []struct {
 	{regexp.MustCompile(`\b[0-9a-fA-F]{8}-[0-9a-fA-F-]{20,}\b`), "<id>"},
 	{regexp.MustCompile(`[\w.+-]+@[\w-]+\.[\w.-]+`), "<email>"},
 	{regexp.MustCompile(`(https?://)[^\s"'<>)]+`), "$1<url>"},
-	{regexp.MustCompile(`/Users/[^/\s]+`), "/Users/<user>"},
+	{regexp.MustCompile(`/(Users|home)/[^/\s]+`), "/$1/<user>"},
+	{regexp.MustCompile(`\b\w+=[^\s;,]*[/+=;][^\s,]*`), "<value>"},
+	{regexp.MustCompile(`\b[0-9a-fA-F]{24,}\b`), "<hex>"},
+	{regexp.MustCompile(`\b[0-9a-fA-F]{0,4}(:[0-9a-fA-F]{0,4}){3,7}\b`), "<ip>"},
 	{regexp.MustCompile(`\b\d{1,3}(\.\d{1,3}){3}\b`), "<ip>"},
 	{regexp.MustCompile(`\+?\(?\d[\d ().-]{5,}\d`), "<number>"},
-	{regexp.MustCompile(`\d{5,}`), "<number>"},
+	{regexp.MustCompile(`(^|[^-\d])\d{4,}`), "$1<number>"}, // keeps error codes like -1005
 	{regexp.MustCompile(`[^\x00-\x7F…’“”—–·]+`), "<text>"},
 }
 
 // Quoted text may be a message or a name; a lone identifier (a JSON key) isn't.
 var (
-	quoted = regexp.MustCompile(`"[^"\n]*"|“[^”\n]*”`)
+	// Curly quotes: first to last on the line, as the quoted text can contain some itself.
+	quoted = regexp.MustCompile(`"(\\.|[^"\\\n])*"|“.*”`)
 	ident  = regexp.MustCompile(`^"[a-zA-Z]+[_A-Z][A-Za-z_]*"$|^"(id|seq|ts|text|name|status|json|kind)"$`)
 )
+
+var long = regexp.MustCompile(`\$?[A-Za-z0-9_-]{40,}`)
+
+var strayQuote = regexp.MustCompile(`[“”„«»].*|"[^"\n]*$`)
 
 // Redact removes anything that could identify people or quote messages.
 func Redact(s string) string {
@@ -239,7 +247,15 @@ func Redact(s string) string {
 		if ident.MatchString(q) {
 			return q
 		}
-		return `"<text>"`
+		return "<text>"
+	})
+	// A quote without a partner: where the quoted text ends is a guess, so the line ends here.
+	s = strayQuote.ReplaceAllString(s, "<text>")
+	s = long.ReplaceAllStringFunc(s, func(t string) string {
+		if strings.HasPrefix(t, "$") || !strings.ContainsAny(t, "0123456789") {
+			return t // a mangled symbol, or a long function name
+		}
+		return "<token>"
 	})
 	for _, r := range redactions {
 		s = r.re.ReplaceAllString(s, r.with)

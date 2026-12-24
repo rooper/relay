@@ -67,9 +67,9 @@ final class AppUpdates {
         } catch let error as URLError {
             // Offline: a later check gets it. Hours of this is a firewall or a wrong URL.
             offlineChecks += 1
-            if offlineChecks == 12 { Incidents.shared.report("Can't check for updates", error.localizedDescription) }
+            if offlineChecks == 12 { Incidents.shared.report("Can't check for updates", Incidents.code(error)) }
         } catch {
-            if error.localizedDescription != lastFailure { Incidents.shared.report("Update failed", error.localizedDescription) }
+            if error.localizedDescription != lastFailure { Incidents.shared.report("Update failed", Incidents.code(error)) }
             lastFailure = error.localizedDescription
         }
     }
@@ -91,7 +91,7 @@ final class AppUpdates {
             NSApp.terminate(nil)
         } catch {
             ready = nil
-            Incidents.shared.report("Installing an update failed", error.localizedDescription)
+            Incidents.shared.report("Installing an update failed", Incidents.code(error))
         }
     }
 }

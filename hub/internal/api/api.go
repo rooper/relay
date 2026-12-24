@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -94,12 +95,13 @@ func (s *Server) guard(next http.Handler, public bool) http.Handler {
 			return
 		}
 		ip := ipOf(r.RemoteAddr)
-		if public && s.throttle.blocked(ip) {
-			writeErr(w, http.StatusTooManyRequests, errors.New("too many bad tokens from this address; try again later"))
-			return
-		}
 		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if s.Token == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.Token)) != 1 {
+			// The right token always works: others may share its address (VPN, NAT).
+			if public && s.throttle.blocked(ip) {
+				writeErr(w, http.StatusTooManyRequests, errors.New("too many bad tokens from this address; try again later"))
+				return
+			}
 			if public && s.throttle.fail(ip) {
 				s.Log.Info().Str("ip", ip).Msg("Blocking address after repeated bad tokens")
 			}
@@ -274,6 +276,8 @@ func (s *Server) handleIncidents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"incidents": list})
 }
 
+var buildID = regexp.MustCompile(`^[0-9a-z]{1,20}$`)
+
 func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Kind    string `json:"kind"`
@@ -286,6 +290,10 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Kind == "" {
 		writeErr(w, http.StatusBadRequest, errors.New("kind is required"))
+		return
+	}
+	if !buildID.MatchString(body.Version) {
+		writeErr(w, http.StatusBadRequest, errors.New("version isn't a build number"))
 		return
 	}
 	if err := s.Incidents.Report(r.Context(), "app", body.Kind, body.Detail, body.Version); err != nil {

@@ -7,7 +7,7 @@ Wants=network-online.target
 User=relay
 Group=relay
 EnvironmentFile=/etc/relay-hub/env
-ExecStart=/usr/local/bin/relay-hub serve --data /var/lib/relay-hub --tls-listen 0.0.0.0:443
+ExecStart=/usr/local/bin/relay-hub serve --data /var/lib/relay-hub --listen 127.0.0.1:8787 --tls-listen 0.0.0.0:443
 Restart=always
 RestartSec=3
 # SIGTERM lets the hub close the Google session cleanly.

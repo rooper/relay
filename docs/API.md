@@ -7,10 +7,12 @@ client of the hub. This file is the contract between `hub/` and `mac/`.
   with the hub's self-signed certificate. Clients pin it by the SHA-256 of
   its DER bytes (`relay-hub fingerprint`) and refuse anything else.
 - Auth: every request, including the event stream and media, carries
-  `Authorization: Bearer <token>`. Wrong or missing token: `401`. Repeated bad
-  tokens from one IP on the public listener: `429` for 15 minutes.
+  `Authorization: Bearer <token>`. Wrong or missing token: `401`. After
+  repeated bad tokens from one IP on the public listener, more bad ones get
+  `429` for 15 minutes. The right token always works.
+- The public listener takes at most 64 connections per IP.
 - Plain HTTP (`--listen`) is off by default and accepts loopback only (`403`
-  otherwise). For local development.
+  otherwise). For local development and the hub's updater.
 - Bodies are JSON, keys are `snake_case`. Errors are non-2xx with
   `{"error": "human readable message"}`. Clients must show that message; they
   must never swallow it.

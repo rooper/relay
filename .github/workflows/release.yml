@@ -5,17 +5,11 @@ on:
     branches: [main]
     paths: [hub/**, mac/**, .github/workflows/release.yml]
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      ref: { type: string, required: true }
 
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: release
-
-env:
-  REF: ${{ inputs.ref || github.sha }}
 
 jobs:
   hub:
@@ -23,10 +17,10 @@ jobs:
     timeout-minutes: 20
     defaults: { run: { working-directory: hub } }
     steps:
-      - uses: actions/checkout@v4
-        with: { ref: "${{ env.REF }}" }
-      - uses: actions/setup-go@v5
-        with: { go-version-file: hub/go.mod, cache-dependency-path: hub/go.sum }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with: { go-version-file: hub/go.mod, cache: false }
       - run: go vet ./... && go test -race ./...
       - run: |
           version=$(git rev-parse --short=12 HEAD:hub)
@@ -36,7 +30,7 @@ jobs:
               -o ../out/relay-hub-linux-$arch ./cmd/relay-hub
           done
           echo "$version" > ../out/hub-version
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: hub, path: out, retention-days: 1 }
 
   mac:
@@ -44,8 +38,8 @@ jobs:
     timeout-minutes: 45
     defaults: { run: { working-directory: mac } }
     steps:
-      - uses: actions/checkout@v4
-        with: { ref: "${{ env.REF }}" }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
       - run: swift test
       - name: Build and sign
         env:
@@ -61,18 +55,22 @@ jobs:
           mkdir -p ../out
           ditto -c -k --keepParent build/Relay.app ../out/Relay.zip
           plutil -extract CFBundleVersion raw build/Relay.app/Contents/Info.plist > ../out/build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: mac, path: out, retention-days: 1 }
 
   publish:
     needs: [hub, mac]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { path: out, merge-multiple: true }
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          P12: ${{ secrets.SIGNING_P12 }}
+          PASS: ${{ secrets.SIGNING_PASS }}
         run: |
           cd out
           build=$(cat build)
@@ -83,5 +81,10 @@ jobs:
               build: $build, app_url: "\($url)/Relay.zip", app_sha256: $app, hub_version: $hub,
               hub_amd64_url: "\($url)/relay-hub-linux-amd64", hub_amd64_sha256: $amd64,
               hub_arm64_url: "\($url)/relay-hub-linux-arm64", hub_arm64_sha256: $arm64 }' > manifest.json
-          gh release create "build-$build" --target "$REF" --title "Build $build" --notes "" --latest \
-            manifest.json Relay.zip relay-hub-linux-amd64 relay-hub-linux-arm64
+          # Hubs install nothing without this signature (deploy/signing.pub).
+          printf %s "$P12" | base64 -d > "$RUNNER_TEMP/signing.p12"
+          openssl pkcs12 -legacy -in "$RUNNER_TEMP/signing.p12" -passin env:PASS -nocerts -nodes |
+            openssl pkey -out "$RUNNER_TEMP/signing.key"
+          openssl dgst -sha256 -sign "$RUNNER_TEMP/signing.key" -out manifest.json.sig manifest.json
+          gh release create "build-$build" --target "$GITHUB_SHA" --title "Build $build" --notes "" --latest \
+            manifest.json manifest.json.sig Relay.zip relay-hub-linux-amd64 relay-hub-linux-arm64

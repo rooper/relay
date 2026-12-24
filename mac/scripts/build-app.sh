@@ -126,7 +126,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSSupportsAutomaticTermination</key><false/>
     <key>NSAppTransportSecurity</key>
     <dict>
-        <!-- Hub URLs may be plain http:// (ConfigStore accepts it); ATS would block those. -->
+        <!-- The hub's certificate is self-signed and pinned (PinnedTrustDelegate); ATS would refuse it. -->
         <key>NSAllowsArbitraryLoads</key><true/>
     </dict>
 </dict>
@@ -138,7 +138,7 @@ if [ -n "${RELAY_CONFIG:-}" ]; then
     python3 - "$RELAY_CONFIG" <<'PY'
 import json, sys
 c = json.load(open(sys.argv[1]))
-assert c.get("hub_url", "").startswith(("http://", "https://")), "config.json: hub_url must be an http(s) URL"
+assert c.get("hub_url", "").startswith(("https://", "http://127.0.0.1", "http://localhost")), "config.json: hub_url must be an https URL"
 assert c.get("token"), "config.json: token is empty"
 PY
     cp "$RELAY_CONFIG" "$APP/Contents/Resources/config.json"

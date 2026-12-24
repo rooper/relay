@@ -1,4 +1,5 @@
 import CryptoKit
+import CoreServices
 import Foundation
 
 /// Disk cache for attachment and avatar bytes under ~/Library/Caches/Relay.
@@ -82,20 +83,34 @@ public actor MediaCache {
         return try await task.value
     }
 
+    /// The sender's file name without path parts, invisible characters (which
+    /// can disguise the extension) or a length the disk refuses.
+    static func safeName(_ raw: String, mime: String) -> String {
+        let hidden = CharacterSet.controlCharacters.union(.illegalCharacters).union(.newlines).union(CharacterSet(charactersIn: "/:"))
+        let clean = String(String.UnicodeScalarView(raw.unicodeScalars.map { hidden.contains($0) ? "_" : $0 }))
+            .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        var ext = (clean as NSString).pathExtension
+        if ext.isEmpty || ext.utf8.count > 20 { ext = MimeTypes.fileExtension(forMime: mime) }
+        var base = (clean as NSString).pathExtension == ext ? (clean as NSString).deletingPathExtension : clean
+        while base.utf8.count > 180 { base.removeLast() }
+        return (base.isEmpty ? "attachment" : base) + "." + ext
+    }
+
     /// A file URL with the right extension (for opening in another app or Quick Look).
     public func fileURL(path: String, query: [URLQueryItem] = [], fileName: String, mime: String) async throws -> URL? {
         guard let data = try await data(path: path, query: query) else { return nil }
         let k = key(path, query)
         let folder = dir.appendingPathComponent("open", isDirectory: true).appendingPathComponent(k, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        var name = fileName.isEmpty ? "attachment" : fileName.replacingOccurrences(of: "/", with: "_")
-        if (name as NSString).pathExtension.isEmpty {
-            name += "." + MimeTypes.fileExtension(forMime: mime)
-        }
-        let url = folder.appendingPathComponent(name)
+        var url = folder.appendingPathComponent(Self.safeName(fileName, mime: mime))
         if !FileManager.default.fileExists(atPath: url.path) {
             try data.write(to: url, options: .atomic)
         }
+        // Someone else chose this file: macOS checks it before it's first opened.
+        var v = URLResourceValues()
+        v.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeInstantMessageAttachment as String,
+                                  kLSQuarantineAgentNameKey as String: "Relay"]
+        try url.setResourceValues(v)
         return url
     }
 }

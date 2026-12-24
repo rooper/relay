@@ -1,7 +1,8 @@
 import Foundation
 
 /// Sends problems to the hub, which hands them to the fixer. Never shown to
-/// the user. Kept on disk until the hub has them, so a crash or an
+/// the user, and never with text from messages, names or files: errors are
+/// reported by `code`, because the fixer acts on what it reads here. Kept on disk until the hub has them, so a crash or an
 /// unreachable hub loses nothing. The hub redacts them.
 public final class Incidents: @unchecked Sendable {
     public struct Item: Codable, Equatable, Sendable {
@@ -26,6 +27,32 @@ public final class Incidents: @unchecked Sendable {
         self.file = file
         self.enabled = enabled
         items = enabled ? (try? JSONDecoder().decode([Item].self, from: Data(contentsOf: file))) ?? [] : []
+    }
+
+    /// What an error is, without its description (which can quote file names or
+    /// the server).
+    public static func code(_ error: Error) -> String {
+        switch error {
+        case let e as APIError: return e.code
+        case let e as Updater.Failure: return e.localizedDescription // fixed texts of ours
+        case let e as DecodingError:
+            func at(_ what: String, _ c: DecodingError.Context, _ last: CodingKey? = nil) -> String {
+                let keys = (c.codingPath + (last.map { [$0] } ?? [])).map { k in
+                    k.intValue.map(String.init) ?? String(k.stringValue.filter { $0.isASCII && ($0.isLetter || $0 == "_") }.prefix(40))
+                }
+                return "\(what) at \(keys.joined(separator: "."))"
+            }
+            switch e {
+            case .keyNotFound(let k, let c): return at("missing key", c, k)
+            case .typeMismatch(let t, let c): return at("not a \(t)", c)
+            case .valueNotFound(let t, let c): return at("no \(t)", c)
+            case .dataCorrupted(let c): return at("invalid data", c)
+            @unknown default: return "DecodingError"
+            }
+        default:
+            let e = error as NSError
+            return "\(e.domain) code \(e.code)"
+        }
     }
 
     /// `kind` is fixed text (it groups occurrences); specifics go in `detail`.
@@ -111,8 +138,7 @@ public enum CrashReports {
             return "\(image)  \(f["symbol"] as? String ?? "?")\((f["sourceLine"] as? Int).map { " line \($0)" } ?? "")"
         }
         let app = images.first?["CFBundleVersion"] as? String ?? (body["bundleInfo"] as? [String: Any])?["CFBundleVersion"] as? String ?? "?"
-        let asi = (body["asi"] as? [String: [String]])?.values.flatMap { $0 }.joined(separator: "\n") ?? ""
         return ("App crashed: \(exc?["type"] as? String ?? "?") \(exc?["signal"] as? String ?? "")",
-                frames.joined(separator: "\n") + "\nbuild \(app)\n" + asi)
+                frames.joined(separator: "\n") + "\nbuild \(app)")
     }
 }

@@ -1,25 +1,32 @@
 #!/bin/bash
 # Installs the newest released hub. Run by relay-hub-update.timer.
-# A build that doesn't come up healthy is rolled back, reported and skipped.
+# Only a manifest signed by the release key is trusted. A build that doesn't come up healthy is rolled back, reported and skipped.
 set -euo pipefail
 
 url=${RELAY_UPDATE_URL:-https://github.com/rooper/relay/releases/latest/download/manifest.json}
 bin=/usr/local/bin/relay-hub
 state=/var/lib/relay-hub-update
 arch=$(uname -m); case $arch in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+key=/usr/local/share/relay-hub/signing.pub
 install -d -m 700 "$state"
 
-manifest=$(curl -fsSL --max-time 30 "$url")
-field() { python3 -c 'import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$manifest" "$1"; }
+curl -fsSL --max-time 30 -o "$state/manifest" "$url"
+curl -fsSL --max-time 30 -o "$state/manifest.sig" "$url.sig"
+openssl dgst -sha256 -verify "$key" -signature "$state/manifest.sig" "$state/manifest" >/dev/null ||
+  { echo "the manifest's signature is wrong; not updating" >&2; exit 1; }
+field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$state/manifest" "$1"; }
 version=$(field hub_version)
-[ "$version" != "$("$bin" version)" ] || exit 0
+build=$(field build)
+# Signed, but older than one seen before: a replay.
+[ "$build" -ge "$(cat "$state/build" 2>/dev/null || echo 0)" ] || { echo "refusing older build $build" >&2; exit 1; }
+echo "$build" > "$state/build"
+[ "$version" != "$(runuser -u relay -- "$bin" version)" ] || exit 0
 [ "$version" != "$(cat "$state/bad" 2>/dev/null)" ] || exit 0
 
 echo "updating to $version"
 curl -fsSL --max-time 300 -o "$state/new" "$(field "hub_${arch}_url")"
 echo "$(field "hub_${arch}_sha256")  $state/new" | sha256sum -c --quiet
 chmod 755 "$state/new"
-[ "$("$state/new" version)" = "$version" ]
 
 . /etc/relay-hub/env
 api() { curl -fsS --max-time 5 -H "Authorization: Bearer $RELAY_TOKEN" "$@"; }

@@ -85,7 +85,7 @@ public final class SSEConnection: @unchecked Sendable {
                 do {
                     (bytes, resp) = try await session.bytes(for: req)
                 } catch let err as URLError {
-                    throw APIError(statusCode: nil, message: self.api.unreachableMessage(err))
+                    throw APIError(statusCode: nil, message: self.api.unreachableMessage(err), code: "NSURLErrorDomain code \(err.errorCode)")
                 }
                 guard let http = resp as? HTTPURLResponse else {
                     throw APIError(statusCode: nil, message: "Hub sent a non-HTTP response")

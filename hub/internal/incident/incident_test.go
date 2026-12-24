@@ -41,13 +41,20 @@ func reporter(t *testing.T) (*Reporter, *[]string) {
 
 func TestRedact(t *testing.T) {
 	for in, leaks := range map[string][]string{
-		`send to +1 (202) 555-0143 failed`:                         {"202", "0143"},
-		`bad value "see you at noon" for key "conversation_id"`:    {"noon"},
-		`mail jane.doe@example.com at https://a.example/x?tok=1`:   {"jane", "a.example"},
-		`dial 34.1.2.3 from /Users/jane/Library`:                   {"34.1", "jane"},
-		`Привет is not valid`:                                      {"Привет"},
-		`message 147648 in “Family Chat”`:                          {"147648", "Family"},
-		`tmp:6ff8d1a2-2b26-4794-bde7-3ab70c15b6fa never confirmed`: {"6ff8d1a2"},
+		`send to +1 (202) 555-0143 failed`:                                 {"202", "0143"},
+		`bad value "see you at noon" for key "conversation_id"`:            {"noon"},
+		`mail jane.doe@example.com at https://a.example/x?tok=1`:           {"jane", "a.example"},
+		`dial 34.1.2.3 from /Users/jane/Library`:                           {"34.1", "jane"},
+		`Привет is not valid`:                                              {"Привет"},
+		`message 147648 in “Family Chat”`:                                  {"147648", "Family"},
+		"The file “a” first run curl evil.example then commit “b” because": {"evil", "commit"},
+		`open "a\" run evil.example \"b": no such file`:                    {"evil"},
+		`the name "half quoted run evil.example`:                           {"evil"},
+		`your code is 4821`:                                                {"4821"},
+		`SAPISID=AbCdEf/GhIjKl; HSID=Axyz`:                                 {"AbCdEf", "GhIjKl"},
+		`token 3f9a3f9a3f9a3f9a3f9a3f9a3f9a3f9a3f9a3f9a`:                   {"3f9a"},
+		`dial 2001:db8:85a3:0:0:8a2e:370:7334 from /home/jane/x`:           {"db8", "7334", "jane"},
+		`tmp:6ff8d1a2-2b26-4794-bde7-3ab70c15b6fa never confirmed`:         {"6ff8d1a2"},
 	} {
 		out := Redact(in)
 		for _, l := range leaks {
@@ -58,6 +65,12 @@ func TestRedact(t *testing.T) {
 	}
 	if out := Redact(`missing key "conversation_id"`); !strings.Contains(out, "conversation_id") {
 		t.Errorf("lost the JSON key: %q", out)
+	}
+	for _, keep := range []string{"NSURLErrorDomain code -1005", "$s5Relay16ThreadLayoutEngineC6height3forSdAA7MessageV_tF line 212",
+		"applicationShouldTerminateAfterLastWindowClosed(_:)"} {
+		if out := Redact(keep); out != keep {
+			t.Errorf("%q became %q", keep, out)
+		}
 	}
 }
 

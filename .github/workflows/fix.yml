@@ -10,7 +10,7 @@ on:
     - cron: "17 9 * * 1"
 
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: fix
 
@@ -19,12 +19,12 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 150
     outputs:
-      sha: ${{ steps.push.outputs.sha }}
+      fixed: ${{ steps.patch.outputs.fixed }}
     steps:
-      - uses: actions/checkout@v4
-        with: { ref: main, fetch-depth: 0 }
-      - uses: actions/setup-go@v5
-        with: { go-version-file: hub/go.mod, cache-dependency-path: hub/go.sum }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { ref: main, fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with: { go-version-file: hub/go.mod, cache: false }
       - run: |
           git config user.name "Relay fixer"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -41,14 +41,19 @@ jobs:
             echo '[{"source":"hub","kind":"The weekly libgm update (uncommitted in hub/go.mod) breaks the build or tests"}]' > "$RUNNER_TEMP/incidents.json"
           fi
 
+      - run: npm install -g --silent @anthropic-ai/claude-code@2.1.357
+
+      # What Claude reads and runs here can't push, sign or release: that's the next job.
       - name: Fix
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           in="$RUNNER_TEMP/incidents.json"
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then jq -r .inputs.incidents "$GITHUB_EVENT_PATH" > "$in"; fi
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            jq '.inputs.incidents | fromjson | map({source, kind: .kind[:200], detail: (.detail // "")[:6100], version, count})' \
+              "$GITHUB_EVENT_PATH" > "$in"
+          fi
           [ -s "$in" ] || exit 0
-          npm install -g --silent @anthropic-ai/claude-code
           before=$(git rev-parse HEAD)
           # Logs here are public, so the transcript stays on the runner.
           status=0
@@ -66,18 +71,40 @@ jobs:
             exit 1
           fi
 
-      - name: Push
-        id: push
+      - name: Hand over the commits
+        id: patch
         run: |
-          git checkout -q -- . && git fetch -q origin main
-          if [ -n "$(git log origin/main..HEAD --oneline)" ]; then
-            git rebase origin/main && git push origin HEAD:main
-            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          fi
+          git format-patch -q --binary -o "$RUNNER_TEMP/patches" origin/main..HEAD
+          if [ -n "$(ls "$RUNNER_TEMP/patches")" ]; then echo "fixed=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.patch.outputs.fixed
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: patches, path: "${{ runner.temp }}/patches", retention-days: 7 }
 
-  release:
+  push:
     needs: fix
-    if: needs.fix.outputs.sha != ''
-    uses: ./.github/workflows/release.yml
-    with: { ref: "${{ needs.fix.outputs.sha }}" }
-    secrets: inherit
+    if: needs.fix.outputs.fixed
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { ref: main, fetch-depth: 0 }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: patches, path: "${{ runner.temp }}/patches" }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "Relay fixer"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git am -3 "$RUNNER_TEMP"/patches/*.patch
+          # What checks and ships updates only changes by hand.
+          held=$(git diff --name-only --no-renames origin/main HEAD -- .github deploy mac/scripts \
+            mac/Sources/RelayCore/Updater.swift mac/Sources/Relay/AppUpdates.swift)
+          if [ -n "$held" ]; then
+            echo "::error::Not shipped: the fix changes" $held
+            exit 1
+          fi
+          git push origin HEAD:main
+          # A push with this token starts no workflow. Not workflow_call: its public log shows the incidents.
+          gh workflow run release.yml --ref main

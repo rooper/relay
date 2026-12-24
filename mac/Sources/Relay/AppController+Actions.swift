@@ -111,7 +111,7 @@ extension AppController: RelayActions {
                 try await api.conversationAction(id: id, action: action)
             } catch {
                 if let old { _ = try? await Task.detached { try store?.restoreConversation(old) }.value }
-                self?.alerts.error("Couldn't \(label): \(error.localizedDescription)")
+                self?.alerts.error("Couldn't \(label): \(error.localizedDescription)", cause: error)
             }
         }
     }
@@ -157,7 +157,7 @@ extension AppController: RelayActions {
             markReadFailures[conversationId] = n
             if n >= 4 {
                 markReadFailures[conversationId] = nil
-                Incidents.shared.report("Marking as read keeps failing", error.localizedDescription)
+                Incidents.shared.report("Marking as read keeps failing", Incidents.code(error))
             } else {
                 try? await Task.sleep(nanoseconds: UInt64(n) * 10_000_000_000)
                 markReadIfNeeded(conversationId: conversationId)
@@ -181,7 +181,7 @@ extension AppController: RelayActions {
                 try? await Task.detached { try store.markReadLocally(conversationId: id) }.value
             } catch {
                 self.markedRead[id] = nil
-                self.alerts.error("Couldn't mark as read: \(error.localizedDescription)")
+                self.alerts.error("Couldn't mark as read: \(error.localizedDescription)", cause: error)
             }
         }
     }
@@ -201,7 +201,7 @@ extension AppController: RelayActions {
                 try await api.react(messageId: id, emoji: emoji, action: action)
             } catch {
                 if let old { _ = try? await Task.detached { try store?.setReactionsLocally(messageId: id, old) }.value }
-                self?.alerts.error("Couldn't react: \(error.localizedDescription)")
+                self?.alerts.error("Couldn't react: \(error.localizedDescription)", cause: error)
             }
         }
     }
@@ -215,7 +215,7 @@ extension AppController: RelayActions {
         guard let api else { return }
         Task { [weak self] in
             do { try await api.retryMessage(id: message.id) }
-            catch { self?.alerts.error("Couldn't resend: \(error.localizedDescription)") }
+            catch { self?.alerts.error("Couldn't resend: \(error.localizedDescription)", cause: error) }
         }
     }
 
@@ -224,7 +224,7 @@ extension AppController: RelayActions {
         let run = { [weak self] in
             Task {
                 do { try await api.deleteMessage(id: message.id) }
-                catch { self?.alerts.error("Couldn't delete the message: \(error.localizedDescription)") }
+                catch { self?.alerts.error("Couldn't delete the message: \(error.localizedDescription)", cause: error) }
             }
             return
         }
@@ -247,7 +247,7 @@ extension AppController: RelayActions {
             }
             return url
         } catch {
-            alerts.error("Couldn't get the attachment: \(error.localizedDescription)")
+            alerts.error("Couldn't get the attachment: \(error.localizedDescription)", cause: error)
             return nil
         }
     }
@@ -281,7 +281,7 @@ extension AppController: RelayActions {
             }.value
             switch result {
             case .success(let dst): self.reveal(dst)
-            case .failure(let error): self.alerts.error("Couldn't save to Downloads: \(error.localizedDescription)")
+            case .failure(let error): self.alerts.error("Couldn't save to Downloads: \(error.localizedDescription)", cause: error)
             }
         }
     }
@@ -331,7 +331,7 @@ extension AppController: RelayActions {
             if composing { setSelection(conversationId, updateSidebar: true) }
             return true
         } catch {
-            alerts.error("Couldn't send: \(error.localizedDescription)")
+            alerts.error("Couldn't send: \(error.localizedDescription)", cause: error)
             return false
         }
     }
@@ -344,7 +344,7 @@ extension AppController: RelayActions {
                 do {
                     _ = try await api.sendMedia(conversationId: conversationId, fileURL: url, caption: i == 0 ? caption : nil)
                 } catch {
-                    self?.alerts.error("Couldn't send \(url.lastPathComponent): \(error.localizedDescription)")
+                    self?.alerts.error("Couldn't send \(url.lastPathComponent): \(error.localizedDescription)", cause: error)
                 }
             }
         }
@@ -360,7 +360,7 @@ extension AppController: RelayActions {
         do {
             id = try await api.createConversation(numbers: recipients.map(\.number), name: recipients.count > 1 ? groupName : "")
         } catch {
-            alerts.error("Couldn't start the conversation: \(error.localizedDescription)")
+            alerts.error("Couldn't start the conversation: \(error.localizedDescription)", cause: error)
             return false
         }
         if !text.isEmpty && files.isEmpty {
@@ -368,7 +368,7 @@ extension AppController: RelayActions {
                 _ = try await api.send(conversationId: id, text: text, replyToId: nil)
             } catch {
                 setSelection(id, updateSidebar: true)
-                alerts.error("Conversation started, but the message couldn't be sent: \(error.localizedDescription)")
+                alerts.error("Conversation started, but the message couldn't be sent: \(error.localizedDescription)", cause: error)
                 return true
             }
         }
@@ -410,7 +410,7 @@ extension AppController: RelayActions {
                 try await body(api)
                 await self?.engine?.refreshStatus()
             } catch {
-                self?.alerts.error("\(name) failed: \(error.localizedDescription)")
+                self?.alerts.error("\(name) failed: \(error.localizedDescription)", cause: error)
             }
         }
     }

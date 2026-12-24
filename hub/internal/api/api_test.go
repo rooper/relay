@@ -103,8 +103,11 @@ func TestPublicHandlerAndThrottle(t *testing.T) {
 			t.Fatalf("attempt %d: %d", i, c)
 		}
 	}
-	if c := do("9.9.9.9:1", "Bearer secret"); c != http.StatusTooManyRequests {
-		t.Fatalf("blocked IP should get 429 even with the right token: %d", c)
+	if c := do("9.9.9.9:1", "Bearer wrong"); c != http.StatusTooManyRequests {
+		t.Fatalf("blocked IP should get 429: %d", c)
+	}
+	if c := do("9.9.9.9:1", "Bearer secret"); c != http.StatusOK {
+		t.Fatalf("the right token must work from a blocked IP (shared VPN address): %d", c)
 	}
 	if c := do("8.8.8.8:2", "Bearer secret"); c != http.StatusOK {
 		t.Fatalf("other IPs unaffected: %d", c)

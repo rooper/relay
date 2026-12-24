@@ -111,7 +111,7 @@ struct SettingsView: View {
                 if let err = model.configError {
                     Label(err.message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
                 }
-                TextField("Hub URL", text: $hubURL, prompt: Text("http://relay-hub:8787"))
+                TextField("Hub URL", text: $hubURL, prompt: Text("https://203.0.113.5"))
                 SecureField("Token", text: $token)
                 TextField(text: $cert, prompt: Text("for https hubs")) {
                     Text("Certificate SHA-256").font(.body)
