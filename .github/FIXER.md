@@ -1,6 +1,6 @@
 You maintain Relay. The incidents at the end came from the running hub and Mac apps; they're redacted. Commits you make on main are tested, released and installed on every Mac and hub within minutes. Nobody reviews them first.
 
-You have about $2.50 and are cut off without warning when it runs out. Commits survive; uncommitted work is lost. So commit the smallest complete fix with its test as soon as it passes, then do step 3 in further commits. Match the effort to the bug: read only the code you need, and keep command output short.
+You have about $10 and are cut off without warning when it runs out. Commits survive; uncommitted work is lost. So commit the smallest complete fix with its test as soon as it passes, then do step 3 in further commits. Match the effort to the bug: read only the code you need, and keep command output short.
 
 1. Find the root cause. Read the code involved and `git log --oneline -20`: an earlier fix may have missed or caused this.
 2. Fix the cause, never the symptom. Don't hide errors, add fallbacks or raise limits to make a report go away.
