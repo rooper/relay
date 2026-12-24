@@ -256,7 +256,10 @@ func (m *Manager) connect(ctx context.Context, auth *libgm.AuthData) {
 			m.dropSession(ctx, "Google signed Relay out (its sign-in expired or was revoked). Sign in with Google again.")
 			return
 		}
-		err := c.Connect(ctx)
+		if ctx.Err() != nil {
+			return // the hub is stopping
+		}
+		err := c.Connect(untilDisconnect(ctx))
 		if err == nil {
 			m.mu.Lock()
 			m.retryWait = 0
@@ -272,6 +275,13 @@ func (m *Manager) connect(ctx context.Context, auth *libgm.AuthData) {
 		m.setStatus(func(s *Status) { s.State = "error"; s.Error = "Couldn't connect to Google Messages: " + err.Error() })
 		m.scheduleReconnect(ctx, c)
 	}()
+}
+
+// untilDisconnect is the context for libgm's long polls. libgm can't tell a
+// cancelled request from a failed one, and logs an error. So a long poll isn't
+// cancelled along with the hub or a pairing attempt: Disconnect ends it.
+func untilDisconnect(ctx context.Context) context.Context {
+	return context.WithoutCancel(ctx)
 }
 
 // watchConfirm surfaces a clear error if Google never confirms the session
@@ -394,8 +404,9 @@ func (m *Manager) StartPairing(ctx context.Context) error {
 	if err := p.client.FetchConfig(ctx); err != nil {
 		return fail(fmt.Errorf("fetch config: %w", err))
 	}
-	qr, err := p.client.StartLogin(pctx)
+	qr, err := p.client.StartLogin(untilDisconnect(pctx))
 	if err != nil {
+		p.client.Disconnect() // the long poll may already be running
 		return fail(fmt.Errorf("start login: %w", err))
 	}
 	m.setStatus(func(s *Status) { s.State = "pairing"; s.QRURL = qr; s.Error = "" })
