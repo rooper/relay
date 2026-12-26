@@ -147,6 +147,31 @@ final class SelfRepairTests: XCTestCase {
 
     // MARK: Keychain prompts
 
+    func testAFreezeOutsideOurCodeIsNotReported() {
+        // As `sample` prints an installed build: no source files.
+        let start = """
+        Call graph:
+            700 Thread_1   DispatchQueue_1: com.apple.main-thread  (serial)
+            + 700 start  (in dyld) + 1  [0x1]
+            +   700 main  (in Relay) + 1  [0x2]
+            +     700 specialized static MainActor.assumeIsolated<A>(_:file:line:)  (in Relay) + 1  [0x3]
+            +       700 closure #1 in   (in Relay) + 1  [0x4]
+            +         700 -[NSApplication run]  (in AppKit) + 1  [0x5]
+
+        """
+        let other = "\n    700 Thread_2\n    + 700 elsewhere()  (in Relay) + 1  [0x9]"
+        let system = "+           700 mach_msg  (in libsystem_kernel.dylib) + 1  [0x6]"
+        XCTAssertNil(HangSample.ownFrames(start + system + other))
+        let ours = """
+        +           700 thunk for @escaping @callee_guaranteed () -> ()  (in Relay) + 1  [0x6]
+        +             600 AppController.reload()  (in Relay) + 1  [0x7]
+        +             ! 500 closure #1 in AppController.reload()  (in Relay) + 1  [0x8]
+        +             100 Other.rare()  (in Relay) + 1  [0xa]
+        """
+        XCTAssertEqual(HangSample.ownFrames(start + ours + other),
+                       "AppController.reload()\nclosure #1 in AppController.reload()")
+    }
+
     private final class PromptingStore: GoogleTokenStoring, @unchecked Sendable {
         let answered = DispatchSemaphore(value: 0)
         func load() throws -> GoogleTokens? { answered.wait(); answered.signal(); return nil }

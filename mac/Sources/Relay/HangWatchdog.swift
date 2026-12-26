@@ -82,7 +82,7 @@ enum HangWatchdog {
             if sampler != nil, FileManager.default.fileExists(atPath: out.path) {
                 lastKept = Date()
                 samplePath = out.lastPathComponent
-                if let text = try? String(contentsOf: out, encoding: .utf8), let frames = ownFrames(text) {
+                if let text = try? String(contentsOf: out, encoding: .utf8), let frames = HangSample.ownFrames(text) {
                     Incidents.shared.report("Main thread froze", frames)
                 }
             }
@@ -91,31 +91,6 @@ enum HangWatchdog {
             let line = "\(f.string(from: asked)) main thread unresponsive for \(String(format: "%.1f", seconds)) s\(samplePath.isEmpty ? "" : " — \(samplePath)")\n"
             append(line, to: logDir.appendingPathComponent("hangs.log"))
         }
-    }
-
-    /// Relay's own frames that were on the main thread for at least half the
-    /// sample, or nil: then the freeze was the system's (swapping, load).
-    static func ownFrames(_ sample: String) -> String? {
-        var total = 0
-        var out: [String] = []
-        var inMain = false
-        for line in sample.split(separator: "\n") {
-            if line.contains("Thread_") {
-                if inMain { break }
-                inMain = line.contains("com.apple.main-thread")
-                if inMain { total = count(line) }
-            } else if inMain, line.contains("(in Relay)"), !line.contains("main.swift"), !line.contains("MainActor.assumeIsolated"),
-                      !line.contains("???"), !line.contains("deduplicated_symbol"), count(line) * 2 >= total,
-                      let start = line.firstIndex(where: \.isLetter) {
-                let frame = line[start...].replacingOccurrences(of: #"\s+\(in Relay\).*?\]"#, with: "", options: .regularExpression)
-                if frame != "main", !frame.hasPrefix("main "), out.last != frame { out.append(frame) }
-            }
-        }
-        return out.isEmpty ? nil : out.prefix(20).joined(separator: "\n")
-    }
-
-    private static func count(_ line: Substring) -> Int {
-        Int(line.drop { !$0.isNumber }.prefix { $0.isNumber }) ?? 0
     }
 
     private static func append(_ s: String, to url: URL) {

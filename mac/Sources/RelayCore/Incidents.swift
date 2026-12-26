@@ -107,6 +107,40 @@ public final class Incidents: @unchecked Sendable {
     }
 }
 
+/// Reads a `sample` of the app, for the freeze incident.
+public enum HangSample {
+    /// Relay's own frames that were on the main thread for at least half the
+    /// sample, or nil: then the freeze was the system's (swapping, load).
+    /// Only what the run loop called counts. The frames above it start the app
+    /// and are there even when it's idle, and installed builds don't say which
+    /// file they're from ("closure #1 in" is main.swift's).
+    public static func ownFrames(_ sample: String) -> String? {
+        var total = 0
+        var out: [String] = []
+        var inMain = false
+        var inRunLoop = false
+        for line in sample.split(separator: "\n") {
+            if line.contains("Thread_") {
+                if inMain { break }
+                inMain = line.contains("com.apple.main-thread")
+                if inMain { total = count(line) }
+            } else if inMain, line.contains("-[NSApplication run]") {
+                inRunLoop = true
+            } else if inRunLoop, line.contains("(in Relay)"), !line.contains("thunk for "),
+                      !line.contains("???"), !line.contains("deduplicated_symbol"), count(line) * 2 >= total,
+                      let start = line.firstIndex(where: \.isLetter) {
+                let frame = line[start...].replacingOccurrences(of: #"\s+\(in Relay\).*?\]"#, with: "", options: .regularExpression)
+                if out.last != frame { out.append(frame) }
+            }
+        }
+        return out.isEmpty ? nil : out.prefix(20).joined(separator: "\n")
+    }
+
+    private static func count(_ line: Substring) -> Int {
+        Int(line.drop { !$0.isNumber }.prefix { $0.isNumber }) ?? 0
+    }
+}
+
 /// Turns macOS crash reports of earlier runs into incidents.
 public enum CrashReports {
     public static func reportNew(defaults: UserDefaults = .standard) {
