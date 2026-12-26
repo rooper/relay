@@ -25,7 +25,8 @@ enum HangWatchdog {
         t.start()
     }
 
-    /// Sampling starts this early so the stack shows what blocked the main
+    /// Sampling starts this early, and lasts only 1 s, so that it's over before
+    /// `threshold`: the stacks of a kept sample show what blocked the main
     /// thread, not the idle loop after it recovered.
     static let sampleAfter: TimeInterval = measuring.map { $0 / 2 } ?? 1.5
 
@@ -59,7 +60,7 @@ enum HangWatchdog {
                 lastSpawn = Date()
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
-                p.arguments = [String(getpid()), "3", "-mayDie", "-file", out.path]
+                p.arguments = [String(getpid()), "1", "-mayDie", "-file", out.path]
                 p.standardOutput = FileHandle.nullDevice
                 p.standardError = FileHandle.nullDevice
                 if (try? p.run()) != nil { sampler = p }
