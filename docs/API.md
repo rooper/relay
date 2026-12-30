@@ -321,7 +321,8 @@ data: {"conversation_id": "123", "participant_id": "5", "typing": true}
 
 An app reports a bug, crash or lasting error. `kind` is fixed text, specifics
 go in `detail`. The hub redacts it, groups repeats, and starts the fixer when
-one is configured.
+one is configured. Detail lines starting with `system: ` (what a frozen app was
+waiting for) are kept but don't count for grouping.
 Answers 400 if `kind` is empty or `version` isn't a build number (1 to 20
 characters, `0-9` and `a-z`).
 

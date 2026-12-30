@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -266,9 +267,10 @@ func Redact(s string) string {
 var volatile = regexp.MustCompile(`0x[0-9a-fA-F]+|\d+`)
 
 // fingerprint groups occurrences: the kind and the first lines of the detail,
-// without numbers.
+// without numbers. A freeze's "system: " lines differ between samples of the
+// same freeze, so they don't count.
 func fingerprint(source, kind, detail string) string {
-	lines := strings.SplitN(detail, "\n", 6)
+	lines := slices.DeleteFunc(strings.Split(detail, "\n"), func(l string) bool { return strings.HasPrefix(l, "system: ") })
 	if len(lines) > 5 {
 		lines = lines[:5]
 	}

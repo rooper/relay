@@ -172,3 +172,15 @@ func TestWorkCancelledByStoppingIsNotAnIncident(t *testing.T) {
 		t.Fatalf("recorded %q, want %q", kinds, want)
 	}
 }
+
+func TestFreezesAreGroupedByOurFramesNotTheSystems(t *testing.T) {
+	print := func(detail string) string { return fingerprint("app", "Main thread froze", detail) }
+	ours := "SidebarView.layout()"
+	if print(ours) != print(ours+"\nsystem: -[NSScrollView tile]  (in AppKit)") ||
+		print(ours) != print(ours+"\nsystem: mach_msg  (in libsystem_kernel.dylib)") {
+		t.Fatal("system frames split one freeze into several incidents")
+	}
+	if print(ours) == print("ThreadView.layout()") {
+		t.Fatal("different freezes were grouped")
+	}
+}

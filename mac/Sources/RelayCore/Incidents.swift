@@ -114,9 +114,14 @@ public enum HangSample {
     /// Only what the run loop called counts. The frames above it start the app
     /// and are there even when it's idle, and installed builds don't say which
     /// file they're from ("closure #1 in" is main.swift's).
+    ///
+    /// Then, as "system: " lines, what our innermost frame was waiting for:
+    /// the first and last three calls below it. Our frames alone can't say why
+    /// a `layout()` took seconds. The hub doesn't group by these lines.
     public static func ownFrames(_ sample: String) -> String? {
         var total = 0
         var out: [String] = []
+        var below: [String] = []
         var inMain = false
         var inRunLoop = false
         for line in sample.split(separator: "\n") {
@@ -126,14 +131,23 @@ public enum HangSample {
                 if inMain { total = count(line) }
             } else if inMain, line.contains("-[NSApplication run]") {
                 inRunLoop = true
-            } else if inRunLoop, line.contains("(in Relay)"), !line.contains("thunk for "),
-                      !line.contains("???"), !line.contains("deduplicated_symbol"), count(line) * 2 >= total,
-                      let start = line.firstIndex(where: \.isLetter) {
-                let frame = line[start...].replacingOccurrences(of: #"\s+\(in Relay\).*?\]"#, with: "", options: .regularExpression)
-                if out.last != frame { out.append(frame) }
+            } else if inRunLoop, !line.contains("thunk for "), !line.contains("???"),
+                      !line.contains("deduplicated_symbol"), count(line) * 2 >= total {
+                // At half the sample or more, each line is called by the one before.
+                if line.contains("(in Relay)") {
+                    guard let start = line.firstIndex(where: \.isLetter) else { continue }
+                    let frame = line[start...].replacingOccurrences(of: #"\s+\(in Relay\).*?\]"#, with: "", options: .regularExpression)
+                    if out.last != frame { out.append(frame) }
+                    below = []
+                } else {
+                    let call = line.drop { !$0.isNumber }.drop { $0.isNumber || $0 == " " }
+                    below.append("system: " + call.replacingOccurrences(of: #"\)\s+[+,].*"#, with: ")", options: .regularExpression))
+                }
             }
         }
-        return out.isEmpty ? nil : out.prefix(20).joined(separator: "\n")
+        if out.isEmpty { return nil }
+        if below.count > 6 { below.removeSubrange(3..<below.count - 3) }
+        return (out.prefix(20) + below).joined(separator: "\n")
     }
 
     private static func count(_ line: Substring) -> Int {

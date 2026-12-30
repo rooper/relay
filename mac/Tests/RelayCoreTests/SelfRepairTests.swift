@@ -172,6 +172,31 @@ final class SelfRepairTests: XCTestCase {
                        "AppController.reload()\nclosure #1 in AppController.reload()")
     }
 
+    /// Dec 2026: a freeze report named only a `layout()`, not what it waited for.
+    func testAFreezeReportSaysWhatOurInnermostFrameWaitedFor() {
+        let calls = ["a", "b", "c", "d", "e", "f", "g"].map { "+ 600 \($0)  (in AppKit) + 1  [0x9]" }
+        let sample = """
+        Call graph:
+            700 Thread_1   DispatchQueue_1: com.apple.main-thread  (serial)
+            + 700 -[NSApplication run]  (in AppKit) + 1  [0x5]
+            +   700 -[NSView layoutSubtreeIfNeeded]  (in AppKit) + 1  [0x6]
+            +     600 SidebarView.layout()  (in Relay) + 1  [0x7]
+        \(calls.joined(separator: "\n"))
+            +       600 -[NSScrollView tile]  (in AppKit) + 1,2,...  [0x8,0x9]
+            +         100 rare  (in AppKit) + 1  [0xa]
+            700 Thread_2
+        """
+        XCTAssertEqual(HangSample.ownFrames(sample), """
+        SidebarView.layout()
+        system: a  (in AppKit)
+        system: b  (in AppKit)
+        system: c  (in AppKit)
+        system: f  (in AppKit)
+        system: g  (in AppKit)
+        system: -[NSScrollView tile]  (in AppKit)
+        """)
+    }
+
     private final class PromptingStore: GoogleTokenStoring, @unchecked Sendable {
         let answered = DispatchSemaphore(value: 0)
         func load() throws -> GoogleTokens? { answered.wait(); answered.signal(); return nil }
