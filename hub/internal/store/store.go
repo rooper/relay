@@ -511,7 +511,13 @@ func upsertMessageTx(ctx context.Context, tx *sql.Tx, next func() (int64, error)
 			a, _ := json.Marshal(&old)
 			b, _ := json.Marshal(m)
 			if string(a) == string(b) {
-				return false, nil
+				// Nothing clients see changed, so no new seq. Google's message
+				// can still differ: a file's download id and key are only there.
+				if raw == nil {
+					return false, nil
+				}
+				_, err := tx.ExecContext(ctx, `UPDATE messages SET raw = ? WHERE id = ? AND raw IS NOT ?`, raw, m.ID, raw)
+				return false, err
 			}
 		}
 	}

@@ -112,3 +112,15 @@ func TestStalePendingSendsFail(t *testing.T) {
 		t.Errorf("retry of a non-pending message: %v", err)
 	}
 }
+
+// The full file's download id can arrive in an update that changes nothing a
+// client sees. The hub has to keep it, or the file stays "preview only".
+func TestMediaKeepsLaterDownloadID(t *testing.T) {
+	m, st := mediaManager(t)
+	putMediaMessage(t, st, "42", &gmproto.MediaContent{MimeType: "image/png", ThumbnailMediaID: "t1"})
+	putMediaMessage(t, st, "42", &gmproto.MediaContent{MimeType: "image/png", ThumbnailMediaID: "t1", MediaID: "full"})
+	// Without a Google connection, asking for the download is as far as it gets.
+	if _, _, err := m.Media(context.Background(), "42", 0, false); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("got %v, want a download attempt", err)
+	}
+}
