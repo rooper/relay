@@ -76,6 +76,23 @@ final class PeopleTests: XCTestCase {
 }
 
 final class MediaCacheVersionTests: XCTestCase {
+    /// A file that was missing can arrive later: a remembered 404 spares the
+    /// hub while scrolling, but opening the file asks again.
+    func testOpeningAsksAgainAfter404() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // Nothing listens here, so asking the hub throws.
+        let cache = MediaCache(api: APIClient(config: RelayConfig(hubURL: URL(string: "https://127.0.0.1:1")!, token: "t")),
+                               directory: dir)
+        try Data().write(to: dir.appendingPathComponent(cache.key("/v1/media/1/0", []) + ".404"))
+        let remembered = try await cache.data(path: "/v1/media/1/0")
+        XCTAssertNil(remembered)
+        do {
+            _ = try await cache.fileURL(path: "/v1/media/1/0", fileName: "a.pdf", mime: "application/pdf")
+            XCTFail("answered from the remembered 404")
+        } catch {}
+    }
+
     func testOutdatedCacheIsPurgedOnce() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("relay-cache-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

@@ -242,7 +242,8 @@ extension AppController: RelayActions {
         do {
             guard let url = try await mediaCache.fileURL(path: APIClient.mediaPath(messageId: message.id, index: a.index),
                                                          fileName: a.name, mime: a.mime) else {
-                alerts.error("That attachment isn't available. If it's a photo sent from your phone, Google may only have a preview.")
+                // The hub's answer, not a fault: the phone or Google has no full file.
+                alerts.notice("That attachment isn't available. If it's a photo sent from your phone, Google may only have a preview.")
                 return nil
             }
             return url

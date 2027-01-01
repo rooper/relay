@@ -29,11 +29,16 @@ final class AppAlerts {
         queue.compactMap { if case .error(let s) = $0 { return s } else { return nil } }
     }
 
-    /// v1 `actionError`: an alert titled "Relay" with the message and OK.
-    /// Also an incident, as the place and the error's code: `message` can name
+    /// A failed action: shown like `notice`, and also an incident, as the place and the error's code: `message` can name
     /// a person or a file someone sent.
     func error(_ message: String, cause: Error? = nil, function: String = #function) {
         Incidents.shared.report("Error shown in \(function)", cause.map(Incidents.code) ?? "")
+        notice(message)
+    }
+
+    /// v1 `actionError`: an alert titled "Relay" with the message and OK. On
+    /// its own for what the user should know but no code change would avoid.
+    func notice(_ message: String) {
         if let lab {
             lab.recordError(message)
             return

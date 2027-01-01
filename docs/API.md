@@ -184,7 +184,9 @@ downloads as never downloaded.
 
 Returns the decrypted attachment bytes with the right `Content-Type`.
 `?thumb=1` returns the thumbnail (404 if `has_thumbnail` is false). Responses
-are immutable: clients cache them forever by URL.
+are immutable: clients cache them forever by URL. `404` when there is no file
+to give: the phone hasn't downloaded it, or Google has only a preview. That can
+change, so clients ask again when the user opens the attachment.
 
 ### `GET /v1/avatar/{participant_id}`
 

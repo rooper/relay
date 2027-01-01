@@ -47,13 +47,16 @@ public actor MediaCache {
             .appendingPathComponent("Relay", isDirectory: true)
     }
 
-    private func key(_ path: String, _ query: [URLQueryItem]) -> String {
+    nonisolated func key(_ path: String, _ query: [URLQueryItem]) -> String {
         let raw = path + "?" + query.map { "\($0.name)=\($0.value ?? "")" }.joined(separator: "&")
         return SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     /// Bytes for `path`, or nil when the hub says 404. Throws on any other failure.
-    public func data(path: String, query: [URLQueryItem] = [], maxAge: TimeInterval? = nil) async throws -> Data? {
+    /// A 404 is remembered for a while, so scrolling doesn't ask again and again;
+    /// `askAgain` is for when the user asks for the file.
+    public func data(path: String, query: [URLQueryItem] = [], maxAge: TimeInterval? = nil,
+                     askAgain: Bool = false) async throws -> Data? {
         let k = key(path, query)
         let file = dir.appendingPathComponent(k)
         let missing = dir.appendingPathComponent(k + ".404")
@@ -63,7 +66,7 @@ public actor MediaCache {
                 return try Data(contentsOf: file)
             }
         }
-        if let attrs = try? fm.attributesOfItem(atPath: missing.path), let mod = attrs[.modificationDate] as? Date,
+        if !askAgain, let attrs = try? fm.attributesOfItem(atPath: missing.path), let mod = attrs[.modificationDate] as? Date,
            Date().timeIntervalSince(mod) < (maxAge ?? 3600) {
             return nil
         }
@@ -98,7 +101,7 @@ public actor MediaCache {
 
     /// A file URL with the right extension (for opening in another app or Quick Look).
     public func fileURL(path: String, query: [URLQueryItem] = [], fileName: String, mime: String) async throws -> URL? {
-        guard let data = try await data(path: path, query: query) else { return nil }
+        guard let data = try await data(path: path, query: query, askAgain: true) else { return nil }
         let k = key(path, query)
         let folder = dir.appendingPathComponent("open", isDirectory: true).appendingPathComponent(k, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
